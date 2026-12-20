@@ -67,6 +67,9 @@ bulk requests. HTTP endpoints transmit digests and tokens unencrypted.
    * - Provider
      - RFC 3161 endpoint
      - Free use
+   * - DigiCert_ (default)
+     - ``http://timestamp.digicert.com``
+     - No free quota or rate limit specified for standalone requests.
    * - GlobalSign_
      - ``http://timestamp.globalsign.com/tsa/r45standard``
      - Reasonable use is included for code signing subscribers. Excessive use may lead to
