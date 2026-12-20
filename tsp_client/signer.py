@@ -7,7 +7,7 @@ from typing import Callable, Optional
 import requests
 from asn1crypto import algos, tsp
 
-from .algorithms import DigestAlgorithm
+from .algorithms import _DEFAULT_DIGEST_ALGORITHMS, DigestAlgorithm
 from .exceptions import InvalidInput, TSPClientSigningError
 from .verifier import TSPVerifier, VerifyResult
 
@@ -27,7 +27,7 @@ class TSPSigner:
     def __init__(self) -> None:
         self._verifier = TSPVerifier()
 
-    def _verify_timestamp(self, verify_result: VerifyResult):
+    def _check_clock_drift(self, verify_result: VerifyResult):
         now = datetime.now(tz=timezone.utc)
         if verify_result.tst_info["gen_time"] < now - self.max_clock_drift:
             raise TSPClientSigningError("Timestamp returned by server is too far in the past")
@@ -41,12 +41,17 @@ class TSPSigner:
             raise InvalidInput("Expected at least one of message or message_digest to be set")
         if message is not None and message_digest is not None:
             raise InvalidInput("Expected only one of message and message_digest to be set")
+        digest_algorithm = signing_settings.digest_algorithm
+        if digest_algorithm not in _DEFAULT_DIGEST_ALGORITHMS:
+            raise InvalidInput(f"Unsupported digest algorithm for signing: {digest_algorithm}")
 
-        hasher = signing_settings.digest_algorithm.implementation()
+        hasher = digest_algorithm.implementation()
 
         if message is not None:
             hasher.update(message)
             message_digest = hasher.digest()
+        elif len(message_digest) != hasher.digest_size:
+            raise InvalidInput(f"Expected a {hasher.digest_size}-byte digest for {digest_algorithm.name}")
 
         nonce = int.from_bytes(secrets.token_bytes(), byteorder=sys.byteorder)
         tsp_request = tsp.TimeStampReq(
@@ -73,5 +78,5 @@ class TSPSigner:
             )
         tst = tsp_response["time_stamp_token"].dump()
         verify_result = self._verifier.verify(tst, nonce=nonce, message_digest=message_digest)
-        self._verify_timestamp(verify_result)
+        self._check_clock_drift(verify_result)
         return tst

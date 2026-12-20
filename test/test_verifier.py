@@ -1,8 +1,10 @@
+import hashlib
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import Mock
 
 from asn1crypto import cms, tsp
 from asn1crypto.x509 import Certificate
@@ -12,7 +14,21 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
-from tsp_client import DigestMismatchError, InvalidInput, InvalidTimeStampToken, TSPVerifier
+from tsp_client import (
+    DigestAlgorithm,
+    DigestMismatchError,
+    InvalidInput,
+    InvalidTimeStampToken,
+    SignatureConfiguration,
+    SignatureMethod,
+    SigningSettings,
+    TSPSigner,
+    TSPVerifier,
+)
+
+_SHA1_DIGEST_CONFIG = SignatureConfiguration(
+    digest_algorithms=frozenset({DigestAlgorithm.SHA1, DigestAlgorithm.SHA256})
+)
 
 
 def _certificate(name, *, ca, issuer=None, eku=None):
@@ -59,7 +75,16 @@ class TestTSPVerifier(unittest.TestCase):
         self.ca_file.write_bytes(self.root[0].public_bytes(Encoding.PEM))
         self.verifier = TSPVerifier(ca_pem_file=str(self.ca_file))
 
-    def _token(self, *, eku=ExtendedKeyUsageOID.TIME_STAMPING, cert_hash=hashes.SHA256()):
+    def _token(
+        self,
+        *,
+        eku=ExtendedKeyUsageOID.TIME_STAMPING,
+        cert_hash=hashes.SHA256(),
+        legacy_cert_id=False,
+        imprint_hash=hashes.SHA256(),
+        signer_hash=hashes.SHA256(),
+        nonce=None,
+    ):
         leaf, key = _certificate("Test TSA", ca=False, issuer=self.intermediate, eku=eku)
         chain = [
             Certificate.load(cert.public_bytes(Encoding.DER)) for cert in (leaf, self.intermediate[0], self.root[0])
@@ -69,14 +94,15 @@ class TestTSPVerifier(unittest.TestCase):
                 "version": "v1",
                 "policy": "1.2.3.4",
                 "message_imprint": {
-                    "hash_algorithm": {"algorithm": "sha256"},
-                    "hashed_message": sha256(b"abc").digest(),
+                    "hash_algorithm": {"algorithm": imprint_hash.name},
+                    "hashed_message": hashlib.new(imprint_hash.name, b"abc").digest(),
                 },
                 "serial_number": 1,
                 "gen_time": datetime.now(timezone.utc),
+                "nonce": nonce,
             }
         )
-        if isinstance(cert_hash, hashes.SHA1):
+        if legacy_cert_id:
             signing_cert = {"type": "signing_certificate", "values": [{"certs": [{"cert_hash": chain[0].sha1}]}]}
         else:
             cert_id = {"hash_algorithm": {"algorithm": cert_hash.name}, "cert_hash": leaf.fingerprint(cert_hash)}
@@ -84,7 +110,7 @@ class TestTSPVerifier(unittest.TestCase):
         attrs = cms.CMSAttributes(
             [
                 {"type": "content_type", "values": ["tst_info"]},
-                {"type": "message_digest", "values": [sha256(info.dump()).digest()]},
+                {"type": "message_digest", "values": [hashlib.new(signer_hash.name, info.dump()).digest()]},
                 signing_cert,
             ]
         )
@@ -92,16 +118,16 @@ class TestTSPVerifier(unittest.TestCase):
             {
                 "version": "v1",
                 "sid": {"issuer_and_serial_number": {"issuer": chain[0].issuer, "serial_number": leaf.serial_number}},
-                "digest_algorithm": {"algorithm": "sha256"},
+                "digest_algorithm": {"algorithm": signer_hash.name},
                 "signed_attrs": attrs,
-                "signature_algorithm": {"algorithm": "sha256_ecdsa"},
-                "signature": key.sign(attrs.dump(), ec.ECDSA(hashes.SHA256())),
+                "signature_algorithm": {"algorithm": f"{signer_hash.name}_ecdsa"},
+                "signature": key.sign(attrs.dump(), ec.ECDSA(signer_hash)),
             }
         )
         signed = cms.SignedData(
             {
                 "version": "v3",
-                "digest_algorithms": [{"algorithm": "sha256"}],
+                "digest_algorithms": [{"algorithm": signer_hash.name}],
                 "encap_content_info": {"content_type": "tst_info", "content": info},
                 "certificates": chain,
                 "signer_infos": [signer],
@@ -130,12 +156,86 @@ class TestTSPVerifier(unittest.TestCase):
             self.verifier.verify(self._token().dump(), message=b"abc")
 
     def test_signing_certificate_hash(self):
-        token = self._token(cert_hash=hashes.SHA1()).dump()
-        self.verifier.verify(token, message=b"abc")
+        legacy = self._token(legacy_cert_id=True).dump()
+        for token in (legacy, self._token(cert_hash=hashes.SHA1()).dump()):
+            with self.assertRaises(InvalidTimeStampToken):
+                self.verifier.verify(token, message=b"abc")
+            self.verifier.verify(token, message=b"abc", expect_config=_SHA1_DIGEST_CONFIG)
         self.verifier.require_ess_cert_id_v2 = True
         with self.assertRaises(InvalidTimeStampToken):
-            self.verifier.verify(token, message=b"abc")
+            self.verifier.verify(legacy, message=b"abc", expect_config=_SHA1_DIGEST_CONFIG)
         self.verifier.verify(self._token(cert_hash=hashes.SHA384()).dump(), message=b"abc")
+
+    def test_sha1_message_imprint(self):
+        token = self._token(imprint_hash=hashes.SHA1()).dump()
+        for inputs in ({}, {"message": b"abc"}, {"message_digest": hashlib.sha1(b"abc").digest()}):
+            with self.subTest(inputs=inputs):
+                with self.assertRaises(InvalidTimeStampToken):
+                    self.verifier.verify(token, **inputs)
+                self.verifier.verify(token, expect_config=_SHA1_DIGEST_CONFIG, **inputs)
+
+    def test_mislabeled_message_imprint(self):
+        token = self._token(imprint_hash=hashes.SHA1())
+        content = token["content"]["encap_content_info"]
+        info = content["content"].parsed
+        info["message_imprint"]["hash_algorithm"] = {"algorithm": "sha256"}
+        content["content"] = info
+        with self.assertRaisesRegex(InvalidTimeStampToken, "imprint length"):
+            self.verifier.verify(token.dump(), message_digest=hashlib.sha1(b"abc").digest())
+
+    def test_declared_digest_algorithms(self):
+        token = self._token()
+        token["content"]["digest_algorithms"].append({"algorithm": "sha1"})
+        with self.assertRaisesRegex(InvalidTimeStampToken, "SHA1"):
+            self.verifier.verify(token.dump())
+        self.verifier.verify(token.dump(), expect_config=_SHA1_DIGEST_CONFIG)
+
+    def test_signer_digest_checked_independently(self):
+        token = self._token(signer_hash=hashes.SHA1())
+        token["content"]["digest_algorithms"] = []
+        config = SignatureConfiguration(signature_methods=frozenset({SignatureMethod.ECDSA_SHA1}))
+        with self.assertRaisesRegex(InvalidTimeStampToken, "Digest algorithm SHA1"):
+            self.verifier.verify(token.dump(), expect_config=config)
+
+    def test_sha1_signature_requires_both_algorithms(self):
+        token = self._token(signer_hash=hashes.SHA1())
+        methods = frozenset({SignatureMethod.ECDSA_SHA1})
+        allowed = replace(_SHA1_DIGEST_CONFIG, signature_methods=methods)
+        for algorithm in ("sha1_ecdsa", "ecdsa"):
+            token["content"]["signer_infos"][0]["signature_algorithm"] = {"algorithm": algorithm}
+            data = token.dump()
+            with self.subTest(algorithm=algorithm):
+                for config in (_SHA1_DIGEST_CONFIG, SignatureConfiguration(signature_methods=methods)):
+                    with self.assertRaises(InvalidTimeStampToken):
+                        self.verifier.verify(data, expect_config=config)
+                self.verifier.verify(data, expect_config=allowed)
+                with self.assertRaises(InvalidTimeStampToken):
+                    self.verifier.verify(data)
+
+    def test_signer_rejects_sha1_response(self):
+        signer = TSPSigner()
+        signer._verifier = self.verifier
+
+        def respond(url, *, headers, data):
+            nonce = tsp.TimeStampReq.load(data)["nonce"].native
+            token = self._token(nonce=nonce, imprint_hash=hashes.SHA512(), **options)
+            response = tsp.TimeStampResp({"status": {"status": "granted"}, "time_stamp_token": token})
+            return Mock(content=response.dump())
+
+        for options in ({"signer_hash": hashes.SHA1()}, {"legacy_cert_id": True}):
+            with self.subTest(options=options), self.assertRaisesRegex(InvalidTimeStampToken, "SHA1"):
+                signer.sign(b"abc", signing_settings=SigningSettings(transport=respond))
+
+    def test_restricted_algorithms(self):
+        token = self._token().dump()
+        for config in (
+            SignatureConfiguration(digest_algorithms=frozenset({DigestAlgorithm.SHA384})),
+            SignatureConfiguration(signature_methods=frozenset({SignatureMethod.RSA_SHA256})),
+            SignatureConfiguration(digest_algorithms=frozenset()),
+            SignatureConfiguration(signature_methods=frozenset()),
+        ):
+            with self.subTest(config=config), self.assertRaises(InvalidTimeStampToken):
+                self.verifier.verify(token, expect_config=config)
 
     def test_wrong_extended_key_usage(self):
         for eku in (None, ExtendedKeyUsageOID.CLIENT_AUTH):
