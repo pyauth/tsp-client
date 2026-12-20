@@ -112,10 +112,10 @@ bulk requests. HTTP endpoints transmit digests and tokens unencrypted.
      - Recommended for Artifact Signing subscribers. No separate free TSA quota specified.
    * - SSL.com_
      - ``http://ts.ssl.com``
-     - No free quota specified for this code signing endpoint.
+     - No free quota specified.
    * - Certum_
      - ``http://time.certum.pl``
-     - No free quota specified for this non-qualified service.
+     - No free quota specified.
 
 .. [#github-ca] GitHub omits the intermediate CA from its tokens. From the
    `GitHub TSA chain <https://timestamp.githubapp.com/api/v1/timestamp/certchain>`_, save only the PEM block
