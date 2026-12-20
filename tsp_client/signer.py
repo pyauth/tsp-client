@@ -8,7 +8,7 @@ import requests
 from asn1crypto import algos, tsp
 
 from .algorithms import DigestAlgorithm
-from .exceptions import TSPClientSigningError, InvalidInput
+from .exceptions import InvalidInput, TSPClientSigningError
 from .verifier import TSPVerifier, VerifyResult
 
 
@@ -67,9 +67,9 @@ class TSPSigner:
         tsp_response = tsp.TimeStampResp.load(res.content)
         if tsp_response["status"]["status"].native != "granted":
             raise TSPClientSigningError(
-                f'{tsp_response["status"]["status"].native}: '
-                f'{tsp_response["status"]["status_string"].native}, '
-                f'{tsp_response["status"]["fail_info"].native}'
+                f"{tsp_response['status']['status'].native}: "
+                f"{tsp_response['status']['status_string'].native}, "
+                f"{tsp_response['status']['fail_info'].native}"
             )
         tst = tsp_response["time_stamp_token"].dump()
         verify_result = self._verifier.verify(tst, nonce=nonce, message_digest=message_digest)

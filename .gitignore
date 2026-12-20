@@ -6,6 +6,7 @@
 *.pyc
 __pycache__/
 .tox/
+.venv/
 *.egg-info/
 /build/
 /dist/
@@ -29,5 +30,5 @@ npm-debug.log
 # OS X metadata files
 .DS_Store
 
-# Python coverage 
+# Python coverage
 .coverage

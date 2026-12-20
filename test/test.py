@@ -1,13 +1,9 @@
 #!/usr/bin/env python
 
 import hashlib
-import os
-import sys
 import unittest
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-
-from tsp_client import (  # noqa:E402
+from tsp_client import (
     DigestMismatchError,
     InvalidTimeStampToken,
     NonceMismatchError,
@@ -23,7 +19,6 @@ class TestTSPClient(unittest.TestCase):
         "http://timestamp.identrust.com",
         "http://timestamp.entrust.net/TSS/RFC3161sha2TS",
         "http://rfc3161timestamp.globalsign.com/advanced",  # throttling or high RTT
-        "http://tsa.quovadisglobal.com/TSS/HttpTspServer",  # throttling or high RTT
         "https://timestamp.sectigo.com",  # applies throttling
     ]
 
@@ -64,7 +59,6 @@ class TestTSPClient(unittest.TestCase):
         signed_by_digest = self.signer.sign(message_digest=digest)
         verified_by_digest = self.verifier.verify(signed_by_digest, message_digest=digest)
         self.check_results(verified_by_digest, signed_by_digest, message, digest)
-
 
     def test_set_custom_tsa(self):
         message = b"abc"
