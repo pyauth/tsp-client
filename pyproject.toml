@@ -1,7 +1,7 @@
 [project]
 name = "tsp-client"
 description = "An IETF Time-Stamp Protocol (TSP) (RFC 3161) client"
-readme = "README.rst"
+readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
