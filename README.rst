@@ -58,12 +58,13 @@ Specifying a custom TSA
 ~~~~~~~~~~~~~~~~~~~~~~~
 To provide a timestamped signature with non-repudiation verifiable via a chain of trust, TSP requires the use of a TSA
 (time-stamp authority) server when generating timestamp tokens. TSA servers can be thought of as digital notaries.
-Verification of tokens can be done offline using your system's certificate authority (CA) trust store.
+By default, ``TSPVerifier`` verifies tokens offline using Mozilla's root certificates from
+`certifi <https://pypi.org/project/certifi/>`_.
 
 The default time-stamp authority (TSA) is `DigiCert
 <https://knowledge.digicert.com/general-information/rfc3161-compliant-time-stamp-authority-server>`_.
 To sign with GlobalSign, SSL.com or Certum, set ``SigningSettings.tsp_server`` to the provider's RFC 3161
-endpoint. These three work with the default ``certifi`` CA bundle.
+endpoint.
 
 .. code-block:: python
 
@@ -72,7 +73,8 @@ endpoint. These three work with the default ``certifi`` CA bundle.
     settings = SigningSettings(tsp_server="http://timestamp.globalsign.com/tsa/r45standard")
     signed = TSPSigner().sign(message, signing_settings=settings)
 
-For GitHub, Microsoft and the qualified TSAs below, follow the provider's footnote to prepare a PEM file.
+The **Browser roots** column shows whether the timestamp signer's certificate chains to a root in ``certifi``.
+For a **No** entry, follow the footnote to prepare a PEM file for that provider.
 Pass the file to ``TSPVerifier`` and use the same verifier for signing and checking saved tokens.
 
 .. code-block:: python
@@ -98,44 +100,54 @@ qualification or certificate revocation.
 
    * - Provider
      - RFC 3161 endpoint
+     - Browser roots
      - eIDAS qualified
      - Free use
    * - DigiCert_ (default)
      - ``http://timestamp.digicert.com``
+     - Yes
      - No
      - No free quota or rate limit specified for standalone requests.
    * - GlobalSign_
      - ``http://timestamp.globalsign.com/tsa/r45standard``
+     - Yes
      - No
      - Reasonable use is included for code signing subscribers. Excessive use may lead to
        `fees or suspension <https://www.globalsign.com/en/repository/GlobalSign-Subscriber-Agreement.pdf#page=6>`_.
-   * - `GitHub <https://docs.github.com/en/actions/concepts/security/artifact-attestations>`__ [#github-ca]_
+   * - `GitHub <https://docs.github.com/en/actions/concepts/security/artifact-attestations>`__
      - ``https://timestamp.githubapp.com/api/v1/timestamp``
+     - No [#github-ca]_
      - No
      - Used for artifact attestations. No free quota specified for standalone requests.
-   * - Microsoft_ [#microsoft-ca]_
+   * - Microsoft_
      - ``https://timestamp.acs.microsoft.com``
+     - No [#microsoft-ca]_
      - No
      - Recommended for Artifact Signing subscribers. No separate free TSA quota specified.
    * - SSL.com_
      - ``http://ts.ssl.com``
+     - Yes
      - No
      - No free quota specified.
    * - Certum_
      - ``http://time.certum.pl``
+     - Yes
      - No
      - No free quota specified.
-   * - BalTstamp_ [#baltstamp-ca]_
+   * - BalTstamp_
      - ``https://tsa2.baltstamp.lt``
+     - No [#baltstamp-ca]_
      - Yes
      - Up to 100 requests per UTC calendar month without registration. Limit of 5 requests per second.
-   * - APED_ [#aped-ca]_
+   * - APED_
      - ``https://timestamp.aped.gov.gr/qtss``
+     - No [#aped-ca]_
      - Yes
      - No free quota specified. APED allows `standalone use`_ but defines subscribers as individuals
        with qualified signing certificates.
-   * - BOSA_ [#bosa-ca]_
+   * - BOSA_
      - ``http://tsa.belgium.be/connect``
+     - No [#bosa-ca]_
      - Yes
      - Free for noncommercial use, subject to volume limits.
 
