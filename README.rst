@@ -40,6 +40,23 @@ Synopsis
     for attribute in verified.signed_attrs.as_list():
         print(attribute.type.dotted_string)
 
+Both signing methods check that the timestamp covers the requested digest and uses the requested
+digest algorithm. To request a specific TSA policy, pass its dotted OID in ``SigningSettings.policy``.
+The signer rejects a timestamp issued under a different policy.
+
+Testing offline
+~~~~~~~~~~~~~~~
+``MockTSA`` creates a temporary CA and signs timestamps in memory. Each instance has its own trust store.
+
+.. code-block:: python
+
+    from tsp_client import TSPSigner
+    from tsp_client.testing import MockTSA
+
+    tsa = MockTSA()
+    token = TSPSigner().sign(b"abc", signing_settings=tsa.signing_settings)
+    verified = tsa.verifier.verify(token, message=b"abc")
+
 Specifying a custom TSA
 ~~~~~~~~~~~~~~~~~~~~~~~
 To provide a timestamped signature with non-repudiation verifiable via a chain of trust, TSP requires the use of a TSA
@@ -58,7 +75,17 @@ endpoint. These three work with the default ``certifi`` CA bundle.
     settings = SigningSettings(tsp_server="http://timestamp.globalsign.com/tsa/r45standard")
     signed = TSPSigner().sign(message, signing_settings=settings)
 
-For GitHub and Microsoft, use ``TSPVerifier`` with the CA files described below.
+For GitHub and Microsoft, configure a ``TSPVerifier`` with the CA file described below and pass it to
+``SigningSettings`` as ``verifier``. You can use the same verifier to check saved tokens.
+
+.. code-block:: python
+
+    from tsp_client import SigningSettings, TSPSigner, TSPVerifier
+
+    verifier = TSPVerifier(ca_pem_file="microsoft.pem")
+    settings = SigningSettings(tsp_server="http://timestamp.acs.microsoft.com", verifier=verifier)
+    signed = TSPSigner().sign(message, signing_settings=settings)
+
 The signer rejects responses that rely on a legacy SHA-1 certificate identifier.
 
 Each endpoint accepted requests without credentials in our tests. Check the provider's terms before sending

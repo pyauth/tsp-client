@@ -28,6 +28,7 @@ is acceptable for the application.
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -107,13 +108,33 @@ class VerifyResult:
     tst_info: tsp.TSTInfo
     signed_attrs: asn1.SetOf[tsp.Attribute]
 
+    @property
+    def gen_time(self) -> datetime:
+        """Time the TSA issued the timestamp, in UTC."""
+        return self.tst_info.gen_time.as_datetime()
+
+    @property
+    def digest_algorithm(self) -> DigestAlgorithm:
+        """Digest algorithm of the timestamped message imprint."""
+        return _DIGEST_ALGORITHMS_BY_OID[self.tst_info.message_imprint.hash_algorithm.algorithm]
+
+    @property
+    def policy(self) -> str:
+        """Dotted OID of the policy under which the TSA issued the timestamp."""
+        return self.tst_info.policy.dotted_string
+
 
 class TSPVerifier:
     require_ess_cert_id_v2 = False
 
-    def __init__(self, ca_pem_file: Optional[str] = None, ca_path: Optional[str] = None) -> None:
+    def __init__(
+        self, ca_pem_file: Optional[str] = None, ca_path: Optional[str] = None, *, ca_store: Store | None = None
+    ) -> None:
+        if ca_store is not None and (ca_pem_file is not None or ca_path is not None):
+            raise InvalidInput("Cannot combine ca_store with ca_pem_file or ca_path")
         self.ca_pem_file = ca_pem_file
         self.ca_path = ca_path
+        self.ca_store = ca_store
 
     def _verify_imprint(
         self,
@@ -133,6 +154,8 @@ class TSPVerifier:
             raise DigestMismatchError(f"Expected message digest {expect_message_digest!r}, but got {digest!r}")
 
     def _load_ca_store(self) -> Store:
+        if self.ca_store is not None:
+            return self.ca_store
         roots = []
         ca_pem_file = self.ca_pem_file
         if ca_pem_file is None and self.ca_path is None:
