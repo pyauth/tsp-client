@@ -1,3 +1,19 @@
+Changes for v1.2.0 (2026-12-20)
+===============================
+
+-  Document qualified TSAs (#22)
+
+-  Support offline verification of archived timestamps (#20)
+
+-  Require Requests 2.33.0 or later (#18)
+
+-  Bound timestamp requests and response sizes (#17)
+
+-  Check the TSA certificate validity period at issuance (#16)
+
+-  Require a critical timestamping-only EKU and compatible signing key
+   usage (#15)
+
 Changes for v1.1.0 (2026-12-20)
 ===============================
 
