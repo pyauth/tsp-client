@@ -1,5 +1,5 @@
 class TSPClientError(Exception):
-    pass
+    """Base class for tsp-client errors."""
 
 
 class InvalidInput(TSPClientError):
@@ -8,6 +8,10 @@ class InvalidInput(TSPClientError):
 
 class TSPClientSigningError(TSPClientError):
     pass
+
+
+class TSPClientNetworkError(TSPClientSigningError):
+    """The timestamp request failed. The original exception is available as ``__cause__``."""
 
 
 class TSPClientVerifyingError(TSPClientError):

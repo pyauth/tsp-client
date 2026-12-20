@@ -1,7 +1,8 @@
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Optional
+from typing import ClassVar
 
 import requests
 from cryptography import x509
@@ -9,7 +10,7 @@ from cryptography.hazmat import asn1
 
 from . import asn1 as tsp
 from .algorithms import _DEFAULT_DIGEST_ALGORITHMS, DigestAlgorithm
-from .exceptions import InvalidInput, InvalidTimeStampToken, TSPClientSigningError
+from .exceptions import InvalidInput, InvalidTimeStampToken, TSPClientNetworkError, TSPClientSigningError
 from .verifier import TSPVerifier, VerifyResult
 
 
@@ -20,12 +21,16 @@ class SigningSettings:
     The default HTTP client uses ``connect_timeout`` and ``read_timeout`` in seconds.
     The read timeout limits inactivity between reads. Redirects and compressed responses
     are rejected. ``max_response_size`` limits the timestamp response in bytes.
+
+    Both signing methods raise ``TSPClientNetworkError`` for Requests exceptions,
+    ``ConnectionError`` and ``TimeoutError``, including those raised by a custom
+    request callback. Other callback exceptions propagate unchanged.
     """
 
     tsp_server: str = "https://timestamp.sigstore.dev/api/v1/timestamp"
     digest_algorithm: DigestAlgorithm = DigestAlgorithm.SHA512
-    transport: Callable = requests.post
-    policy: Optional[str] = None
+    transport: Callable[..., requests.Response] = requests.post
+    policy: str | None = None
     verifier: TSPVerifier | None = None
     connect_timeout: float = 5.0
     read_timeout: float = 30.0
@@ -39,7 +44,10 @@ class SigningSettings:
             raise InvalidInput("max_response_size must be a positive number of bytes")
 
 
-def _reject_redirect(response: requests.Response, **kwargs) -> None:
+_DEFAULT_SIGNING_SETTINGS = SigningSettings()
+
+
+def _reject_redirect(response: requests.Response, **kwargs: object) -> None:
     # Requests reads redirect bodies to prepare the next request even with allow_redirects=False.
     if response.is_redirect:
         response.close()
@@ -47,7 +55,10 @@ def _reject_redirect(response: requests.Response, **kwargs) -> None:
 
 
 class TSPSigner:
-    headers = {"Content-Type": "application/timestamp-query", "Accept": "application/timestamp-reply"}
+    headers: ClassVar[dict[str, str]] = {
+        "Content-Type": "application/timestamp-query",
+        "Accept": "application/timestamp-reply",
+    }
     max_clock_drift = timedelta(minutes=1)
 
     def _request_timestamp(self, request: tsp.TimeStampReq, settings: SigningSettings) -> bytes:
@@ -81,7 +92,7 @@ class TSPSigner:
                 body.extend(chunk)
             return bytes(body)
 
-    def _check_clock_drift(self, verify_result: VerifyResult):
+    def _check_clock_drift(self, verify_result: VerifyResult) -> None:
         now = datetime.now(tz=timezone.utc)
         gen_time = verify_result.gen_time
         if gen_time < now - self.max_clock_drift:
@@ -90,14 +101,22 @@ class TSPSigner:
             raise TSPClientSigningError("Timestamp returned by server is too far in the future")
 
     def sign(
-        self, message=None, *, message_digest=None, signing_settings: SigningSettings = SigningSettings()
+        self,
+        message: bytes | None = None,
+        *,
+        message_digest: bytes | None = None,
+        signing_settings: SigningSettings = _DEFAULT_SIGNING_SETTINGS,
     ) -> bytes:
         """Return the verified timestamp token as DER bytes."""
         token, _ = self.sign_with_result(message, message_digest=message_digest, signing_settings=signing_settings)
         return token
 
     def sign_with_result(
-        self, message=None, *, message_digest=None, signing_settings: SigningSettings = SigningSettings()
+        self,
+        message: bytes | None = None,
+        *,
+        message_digest: bytes | None = None,
+        signing_settings: SigningSettings = _DEFAULT_SIGNING_SETTINGS,
     ) -> tuple[bytes, VerifyResult]:
         """Return the DER timestamp token and its verification result from the same request."""
         if message is None and message_digest is None:
@@ -113,7 +132,7 @@ class TSPSigner:
         if message is not None:
             hasher.update(message)
             message_digest = hasher.digest()
-        elif len(message_digest) != hasher.digest_size:
+        elif len(message_digest) != hasher.digest_size:  # type: ignore[arg-type]
             raise InvalidInput(f"Expected a {hasher.digest_size}-byte digest for {digest_algorithm.name}")
 
         try:
@@ -126,13 +145,21 @@ class TSPSigner:
             version=1,
             message_imprint=tsp.MessageImprint(
                 hash_algorithm=tsp.AlgorithmIdentifier(algorithm=digest_algorithm.oid),
-                hashed_message=message_digest,
+                hashed_message=message_digest,  # type: ignore[arg-type]
             ),
             req_policy=policy,
             cert_req=True,
             nonce=nonce,
         )
-        response_data = self._request_timestamp(tsp_request, signing_settings)
+        try:
+            response_data = self._request_timestamp(tsp_request, signing_settings)
+        except (requests.RequestException, ConnectionError, TimeoutError) as exc:
+            # Request exceptions can include URLs with credentials.
+            detail = type(exc).__name__
+            if isinstance(exc, requests.HTTPError) and exc.response is not None:
+                detail = f"HTTP {exc.response.status_code}"
+            raise TSPClientNetworkError(f"Timestamp request failed ({detail})") from exc
+
         try:
             response = asn1.decode_der(tsp.TimeStampResp, response_data)
         except ValueError as exc:

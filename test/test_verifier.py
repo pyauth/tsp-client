@@ -29,6 +29,7 @@ from tsp_client import asn1 as tsp
 from tsp_client.exceptions import TSPClientSigningError
 from tsp_client.testing import _attribute, _certificate, _key_usage, _timestamp_token
 
+_SHA256 = hashes.SHA256()
 _SHA1_DIGEST_CONFIG = SignatureConfiguration(
     digest_algorithms=frozenset({DigestAlgorithm.SHA1, DigestAlgorithm.SHA256})
 )
@@ -52,10 +53,10 @@ class TestTSPVerifier(unittest.TestCase):
         self,
         *,
         eku=ExtendedKeyUsageOID.TIME_STAMPING,
-        cert_hash=hashes.SHA256(),
+        cert_hash=_SHA256,
         legacy_cert_id=False,
-        imprint_hash=hashes.SHA256(),
-        signer_hash=hashes.SHA256(),
+        imprint_hash=_SHA256,
+        signer_hash=_SHA256,
         nonce=None,
         extra_attrs=(),
         tsa=None,
@@ -191,7 +192,8 @@ class TestTSPVerifier(unittest.TestCase):
 
     def test_invalid_verification_time(self):
         token = asn1.encode_der(self._token())
-        for instant in (datetime(2025, 1, 1), "unknown"):
+        naive_time = datetime.now(timezone.utc).replace(tzinfo=None)
+        for instant in (naive_time, "unknown"):
             with self.subTest(instant=instant), self.assertRaises(InvalidInput):
                 self.verifier.verify(token, message=b"abc", verification_time=instant)
 

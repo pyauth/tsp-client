@@ -18,10 +18,10 @@ from tsp_client import asn1 as tsp
 
 
 class TestTSPClient(unittest.TestCase):
-    tsp_servers = [
+    tsp_servers = (
         "http://timestamp.digicert.com",
         "http://rfc3161timestamp.globalsign.com/advanced",  # throttling or high RTT
-    ]
+    )
 
     def setUp(self):
         self.signer = TSPSigner()

@@ -63,5 +63,4 @@ omit = ["tsp_client/version.py"]
 line-length = 120
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I"]
-per-file-ignores = {"tsp_client/__init__.py" = ["F401"]}
+unfixable = ["F401"]

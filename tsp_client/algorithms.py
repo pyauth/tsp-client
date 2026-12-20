@@ -1,6 +1,7 @@
 import hashlib
+from collections.abc import Callable
 from enum import Enum
-from typing import Callable, NamedTuple
+from typing import Any, NamedTuple
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.x509 import ObjectIdentifier, SignatureAlgorithmOID
@@ -30,7 +31,7 @@ class DigestAlgorithm(Enum):
         return _DIGESTS[self].hash_algorithm
 
     @property
-    def implementation(self) -> Callable:
+    def implementation(self) -> Callable[..., Any]:
         """
         The hashlib callable that implements the specified algorithm.
         """
@@ -39,7 +40,7 @@ class DigestAlgorithm(Enum):
 
 class _Digest(NamedTuple):
     oid: ObjectIdentifier
-    implementation: Callable
+    implementation: Callable[..., Any]
     hash_algorithm: hashes.HashAlgorithm
 
 

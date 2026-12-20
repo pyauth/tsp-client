@@ -16,11 +16,14 @@ from tsp_client import (
     NonceMismatchError,
     SignatureMethod,
     SigningSettings,
+    TSPClientError,
+    TSPClientNetworkError,
+    TSPClientSigningError,
+    TSPClientVerifyingError,
     TSPSigner,
     VerifyResult,
 )
 from tsp_client import asn1 as tsp
-from tsp_client.exceptions import TSPClientSigningError
 from tsp_client.testing import MockTSA
 
 
@@ -59,8 +62,9 @@ class TestTSPSigner(unittest.TestCase):
     def test_signer_uses_configured_verifier(self):
         other = MockTSA()
         settings = replace(self.tsa.signing_settings, verifier=other.verifier)
-        with self.assertRaises(InvalidTimeStampToken):
+        with self.assertRaises(TSPClientVerifyingError) as caught:
             self.signer.sign(b"abc", signing_settings=settings)
+        self.assertIsInstance(caught.exception, InvalidTimeStampToken)
 
     def test_invalid_settings_before_request(self):
         post = Mock()
@@ -120,16 +124,51 @@ class TestTSPSigner(unittest.TestCase):
         for status, headers, error in (
             (302, {"Location": "https://tsa.invalid/"}, TSPClientSigningError),
             (200, {"Content-Encoding": "gzip"}, TSPClientSigningError),
-            (503, {}, requests.HTTPError),
+            (503, {}, TSPClientNetworkError),
         ):
             response = _http_response(b"", status)
             response.headers.update(headers)
             response.raw.read = Mock(side_effect=AssertionError("Unexpected body read"))
             with self.subTest(status=status), patch.object(HTTPAdapter, "send", return_value=response) as send:
-                with self.assertRaises(error):
+                with self.assertRaises(error) as caught:
                     self.signer.sign(b"abc")
                 send.assert_called_once()
                 self.assertTrue(response.raw.closed)
+                if status == 503:
+                    self.assertIsInstance(caught.exception.__cause__, requests.HTTPError)
+                    self.assertIn("503", str(caught.exception))
+
+    @patch.object(HTTPAdapter, "send")
+    def test_network_error(self, send):
+        failure = requests.Timeout("sensitive request details")
+        send.side_effect = failure
+        with self.assertRaises(TSPClientError) as caught:
+            self.signer.sign(b"abc")
+        self.assertIsInstance(caught.exception, TSPClientSigningError)
+        self.assertIsInstance(caught.exception, TSPClientNetworkError)
+        self.assertIs(caught.exception.__cause__, failure)
+        self.assertNotIn(str(failure), str(caught.exception))
+
+    @patch.object(HTTPAdapter, "send")
+    def test_network_error_reading_response(self, send):
+        response = send.return_value = _http_response(b"")
+        failure = requests.ConnectionError("Connection lost")
+        response.raw.read = Mock(side_effect=failure)
+        with self.assertRaises(TSPClientNetworkError) as caught:
+            self.signer.sign_with_result(b"abc")
+        self.assertIs(caught.exception.__cause__, failure)
+        self.assertTrue(response.raw.closed)
+
+    def test_custom_request_errors(self):
+        for failure in (requests.Timeout(), TimeoutError(), ConnectionError()):
+            settings = SigningSettings(transport=Mock(side_effect=failure))
+            with self.subTest(failure=failure), self.assertRaises(TSPClientNetworkError) as caught:
+                self.signer.sign(b"abc", signing_settings=settings)
+            self.assertIs(caught.exception.__cause__, failure)
+
+        settings = SigningSettings(transport=Mock(side_effect=ValueError("Callback error")))
+        with self.assertRaisesRegex(ValueError, "Callback error"):
+            self.signer.sign(b"abc", signing_settings=settings)
 
     def test_custom_response_size(self):
         settings = replace(self.tsa.signing_settings, max_response_size=1)
