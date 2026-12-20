@@ -62,7 +62,19 @@ class SignatureConfiguration:
     """Algorithms accepted by TSPVerifier.verify.
 
     The digest set applies to the message imprint, signed content and signing certificate ID.
-    A SHA-1 signature requires both its signature method and the SHA-1 digest to be enabled.
+
+    Verification excludes SHA-1 by default. This example allows a legacy ECDSA-SHA1
+    signature and accepts SHA-1 and SHA-256 digests.
+
+    .. code-block:: python
+
+        from tsp_client import DigestAlgorithm, SignatureConfiguration, SignatureMethod, TSPVerifier
+
+        config = SignatureConfiguration(
+            signature_methods=frozenset({SignatureMethod.ECDSA_SHA1}),
+            digest_algorithms=frozenset({DigestAlgorithm.SHA1, DigestAlgorithm.SHA256}),
+        )
+        verified = TSPVerifier().verify(token, message=message, expect_config=config)
     """
 
     signature_methods: frozenset[SignatureMethod] = frozenset(SignatureMethod).difference(
