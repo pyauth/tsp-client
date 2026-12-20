@@ -173,7 +173,8 @@ class TestTSPVerifier(unittest.TestCase):
 
     def test_invalid_verification_time(self):
         token = asn1.encode_der(self._token())
-        for instant in (datetime(2025, 1, 1), "unknown"):  # noqa: DTZ001
+        naive_time = datetime.now(timezone.utc).replace(tzinfo=None)
+        for instant in (naive_time, "unknown"):
             with self.subTest(instant=instant), self.assertRaises(InvalidInput):
                 self.verifier.verify(token, message=b"abc", verification_time=instant)
 
