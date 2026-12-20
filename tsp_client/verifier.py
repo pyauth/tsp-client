@@ -292,6 +292,12 @@ class TSPVerifier:
         nonce: Optional[int] = None,
         expect_config: SignatureConfiguration = SignatureConfiguration(),
     ) -> VerifyResult:
+        """Verify a timestamp offline using the token's certificates and local trust store.
+
+        The certificate chain must be valid at the current time. The TSA certificate must
+        also have been valid at the signed generation time. This method does not check
+        revocation or perform historical chain validation.
+        """
         if message is not None and message_digest is not None:
             raise InvalidInput("Expected only one of message and message_digest to be set")
         try:
@@ -324,4 +330,6 @@ class TSPVerifier:
         self._verify_signature(
             signing_cert=signing_cert, signer_info=signer, digest_algorithm=digest_algorithm, config=expect_config
         )
+        if not signing_cert.not_valid_before_utc <= info.gen_time.as_datetime() <= signing_cert.not_valid_after_utc:
+            raise InvalidTimeStampToken("Timestamp generation time is outside the TSA certificate validity period")
         return VerifyResult(tst_info=info, signed_attrs=signer.signed_attrs)

@@ -1,7 +1,7 @@
 import hashlib
 import unittest
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
@@ -58,9 +58,11 @@ class TestTSPVerifier(unittest.TestCase):
         signer_hash=hashes.SHA256(),
         nonce=None,
         extra_attrs=(),
+        tsa=None,
+        gen_time=None,
         **leaf_options,
     ):
-        leaf, key = _certificate("Test TSA", ca=False, issuer=self.intermediate, eku=eku, **leaf_options)
+        leaf, key = tsa or _certificate("Test TSA", ca=False, issuer=self.intermediate, eku=eku, **leaf_options)
         info = tsp.TSTInfo(
             version=1,
             policy=x509.ObjectIdentifier("1.2.3.4"),
@@ -69,7 +71,7 @@ class TestTSPVerifier(unittest.TestCase):
                 hashed_message=hashlib.new(imprint_hash.name, b"abc").digest(),
             ),
             serial_number=1,
-            gen_time=asn1.GeneralizedTime(datetime.now(timezone.utc)),
+            gen_time=asn1.GeneralizedTime(gen_time or datetime.now(timezone.utc)),
             nonce=nonce,
         )
         content = asn1.encode_der(info)
@@ -112,6 +114,19 @@ class TestTSPVerifier(unittest.TestCase):
             cert_id = attrs[tsp.SIGNING_CERTIFICATE_V2].parse(tsp.SigningCertificateV2).certs[0]
             self.assertIsNone(cert_id.hash_algorithm)
             self.assertEqual(cert_id.hash_algorithm_oid, DigestAlgorithm.SHA256.oid)
+
+    def test_tsa_certificate_validity_at_issuance(self):
+        tsa = _certificate("Test TSA", ca=False, issuer=self.intermediate, eku=ExtendedKeyUsageOID.TIME_STAMPING)
+        start, end = tsa[0].not_valid_before_utc, tsa[0].not_valid_after_utc
+        for instant in (start, end):
+            with self.subTest(instant=instant):
+                token = asn1.encode_der(self._token(tsa=tsa, gen_time=instant))
+                self.assertEqual(self.verifier.verify(token, message=b"abc").gen_time, instant)
+        for instant in (start - timedelta(microseconds=1), end + timedelta(microseconds=1)):
+            with self.subTest(instant=instant):
+                token = asn1.encode_der(self._token(tsa=tsa, gen_time=instant))
+                with self.assertRaisesRegex(InvalidTimeStampToken, "validity period"):
+                    self.verifier.verify(token, message=b"abc")
 
     def test_signed_attribute_values(self):
         now = datetime.now(timezone.utc).replace(microsecond=0)
