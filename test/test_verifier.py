@@ -133,7 +133,7 @@ class TestTSPVerifier(unittest.TestCase):
         expires = issued + timedelta(hours=2)
         token = asn1.encode_der(self._token(gen_time=issued, not_valid_after=expires))
         later = (issued + timedelta(hours=1)).astimezone(timezone(timedelta(hours=4)))
-        for instant in (issued, later):
+        for instant in (issued, later, "gen_time"):
             with self.subTest(instant=instant):
                 result = self.verifier.verify(token, message=b"abc", verification_time=instant)
                 self.assertEqual(result.gen_time, issued)
@@ -158,11 +158,22 @@ class TestTSPVerifier(unittest.TestCase):
         with self.assertRaisesRegex(InvalidTimeStampToken, "certificate chain"):
             self.verifier.verify(token, message=b"abc")
         self.verifier.verify(token, message=b"abc", verification_time=issued)
+        self.verifier.verify(token, message=b"abc", verification_time="gen_time")
 
-    def test_verification_time_requires_timezone(self):
+        after_expiry = self._token(gen_time=issued + timedelta(hours=2))
+        with self.assertRaisesRegex(InvalidTimeStampToken, "certificate chain"):
+            self.verifier.verify(asn1.encode_der(after_expiry), message=b"abc", verification_time="gen_time")
+
+        # Reject the bad signature before using the claimed time to validate the chain.
+        after_expiry.content.signer_infos.as_list()[0].signature = b"invalid"
+        with self.assertRaisesRegex(InvalidTimeStampToken, "Invalid timestamp signature"):
+            self.verifier.verify(asn1.encode_der(after_expiry), message=b"abc", verification_time="gen_time")
+
+    def test_invalid_verification_time(self):
         token = asn1.encode_der(self._token())
-        with self.assertRaises(InvalidInput):
-            self.verifier.verify(token, message=b"abc", verification_time=datetime(2025, 1, 1))
+        for instant in (datetime(2025, 1, 1), "unknown"):
+            with self.subTest(instant=instant), self.assertRaises(InvalidInput):
+                self.verifier.verify(token, message=b"abc", verification_time=instant)
 
     def test_signed_attribute_values(self):
         now = datetime.now(timezone.utc).replace(microsecond=0)
