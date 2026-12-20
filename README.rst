@@ -114,7 +114,7 @@ qualification or certificate revocation.
      - No
      - Used for artifact attestations. No free quota specified for standalone requests.
    * - Microsoft_ [#microsoft-ca]_
-     - ``http://timestamp.acs.microsoft.com``
+     - ``https://timestamp.acs.microsoft.com``
      - No
      - Recommended for Artifact Signing subscribers. No separate free TSA quota specified.
    * - SSL.com_
@@ -126,7 +126,7 @@ qualification or certificate revocation.
      - No
      - No free quota specified.
    * - BalTstamp_ [#baltstamp-ca]_
-     - ``http://tsa2.baltstamp.lt``
+     - ``https://tsa2.baltstamp.lt``
      - Yes
      - Up to 100 requests per UTC calendar month without registration. Limit of 5 requests per second.
    * - APED_ [#aped-ca]_
@@ -134,10 +134,6 @@ qualification or certificate revocation.
      - Yes
      - No free quota specified. APED allows `standalone use`_ but defines subscribers as individuals
        with qualified signing certificates.
-   * - Izenpe_ [#izenpe-ca]_
-     - ``http://tsa.izenpe.com``
-     - Yes
-     - For digital documents only. Fees apply above an unspecified monthly limit.
    * - BOSA_ [#bosa-ca]_
      - ``http://tsa.belgium.be/connect``
      - Yes
@@ -161,14 +157,6 @@ qualification or certificate revocation.
 .. [#aped-ca] Download the `APED Qualified Timestamping Issuing CA`_ certificate as ``APEDTSA.crt``.
    Run ``openssl x509 -inform DER -in APEDTSA.crt -out aped.pem``.
 
-.. [#izenpe-ca] Download `SUBCA_QC_TSA.crt`_ and `TSA2025.crt`_.
-   Combine both timestamping CA certificates in one PEM file.
-
-   .. code-block:: sh
-
-       openssl x509 -inform DER -in SUBCA_QC_TSA.crt -out izenpe.pem
-       openssl x509 -inform DER -in TSA2025.crt >> izenpe.pem
-
 .. [#bosa-ca] Download Belgium's `Timestamp CA`_ certificate as ``tsca202101.crt``.
    Run ``openssl x509 -inform DER -in tsca202101.crt -out bosa.pem``.
 
@@ -181,14 +169,10 @@ qualification or certificate revocation.
 .. _BalTstamp: https://baltstamp.lt/wp-content/uploads/BalTstamp_TSA_disclosure_statement_2026-03-03.pdf#page=1
 .. _APED: https://pki.aped.gov.gr/repository/downloads/CP-CPS_APED_en_v1.1.pdf#page=60
 .. _standalone use: https://pki.aped.gov.gr/repository/downloads/pdstsa-en-v1.1.pdf#page=3
-.. _Izenpe:
-   https://www.izenpe.eus/contenidos/informacion/dpc_particulares_izenpe/es_def/adjuntos/IZNP_DPCP_TSA_v1.3.pdf#page=21
 .. _BOSA: https://repository.eid.belgium.be/downloads/timestamp/en/timestamping.pdf
 .. _Certificates 2026: https://baltstamp.lt/wp-content/uploads/baltstamp-certs-202603.zip
 .. _BalTstamp's repository: https://baltstamp.lt/en/documentation/
 .. _APED Qualified Timestamping Issuing CA: https://pki.aped.gov.gr/ca/APEDTSA.crt
-.. _SUBCA_QC_TSA.crt: https://www.izenpe.eus/contenidos/informacion/cas_izenpe/es_cas/adjuntos/SUBCA_QC_TSA.crt
-.. _TSA2025.crt: https://www.izenpe.eus/contenidos/informacion/cas_izenpe/es_cas/adjuntos/TSA2025.crt
 .. _Timestamp CA: https://crt.eidpki.belgium.be/ts/tsca202101.crt
 
 Testing offline
