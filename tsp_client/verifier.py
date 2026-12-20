@@ -113,10 +113,22 @@ def _validate_ca_usage(policy, cert, usage: x509.ExtendedKeyUsage | None) -> Non
 
 @dataclass(frozen=True)
 class VerifyResult:
-    """Verified timestamp information and the original CMS signed attributes."""
+    """Verified timestamp information and the original CMS signed attributes.
+
+    ``certificate_chain`` contains the validated path from the TSA signing
+    certificate to the trust anchor. ``signature_method`` identifies the CMS
+    signature on the token. The message imprint can use a different digest.
+    """
 
     tst_info: tsp.TSTInfo
     signed_attrs: asn1.SetOf[tsp.Attribute]
+    certificate_chain: tuple[x509.Certificate, ...]
+    signature_method: SignatureMethod
+
+    @property
+    def signing_certificate(self) -> x509.Certificate:
+        """TSA certificate used to verify the timestamp signature."""
+        return self.certificate_chain[0]
 
     @property
     def gen_time(self) -> datetime:
@@ -246,7 +258,7 @@ class TSPVerifier:
         intermediates: list[x509.Certificate],
         *,
         verification_time: datetime | None,
-    ) -> None:
+    ) -> tuple[x509.Certificate, ...]:
         # The default client verifier expects TLS client authentication, including on issuing CAs.
         builder = (
             PolicyBuilder()
@@ -263,7 +275,8 @@ class TSPVerifier:
         if verification_time is not None:
             builder = builder.time(verification_time)
         try:
-            builder.build_client_verifier().verify(signing_cert, intermediates)
+            verified = builder.build_client_verifier().verify(signing_cert, intermediates)
+            return tuple(verified.chain)
         except VerificationError as exc:
             raise InvalidTimeStampToken(f"Invalid timestamp certificate chain: {exc}") from exc
 
@@ -274,7 +287,7 @@ class TSPVerifier:
         signer_info: tsp.SignerInfo,
         digest_algorithm: DigestAlgorithm,
         config: SignatureConfiguration,
-    ):
+    ) -> SignatureMethod:
         # CMS signs the DER SET OF attributes without the SignerInfo field's implicit tag.
         data = asn1.encode_der(signer_info.signed_attrs)
         signature = signer_info.signature
@@ -284,22 +297,22 @@ class TSPVerifier:
         try:
             key = signing_cert.public_key()
             if isinstance(key, rsa.RSAPublicKey):
-                config._check_signature_method(
-                    SignatureMethod[f"RSA_{digest_name}"], oid, PublicKeyAlgorithmOID.RSAES_PKCS1_v1_5
-                )
+                method = SignatureMethod[f"RSA_{digest_name}"]
+                config._check_signature_method(method, oid, PublicKeyAlgorithmOID.RSAES_PKCS1_v1_5)
                 key.verify(signature, data, padding.PKCS1v15(), algorithm)
             elif isinstance(key, ec.EllipticCurvePublicKey):
-                config._check_signature_method(
-                    SignatureMethod[f"ECDSA_{digest_name}"], oid, x509.ObjectIdentifier("1.2.840.10045.4")
-                )
+                method = SignatureMethod[f"ECDSA_{digest_name}"]
+                config._check_signature_method(method, oid, x509.ObjectIdentifier("1.2.840.10045.4"))
                 key.verify(signature, data, ec.ECDSA(algorithm))
             elif isinstance(key, dsa.DSAPublicKey):
-                config._check_signature_method(SignatureMethod[f"DSA_{digest_name}"], oid, PublicKeyAlgorithmOID.DSA)
+                method = SignatureMethod[f"DSA_{digest_name}"]
+                config._check_signature_method(method, oid, PublicKeyAlgorithmOID.DSA)
                 key.verify(signature, data, algorithm)
             else:
                 raise InvalidTimeStampToken("Unsupported timestamp signing key")
         except (InvalidSignature, UnsupportedAlgorithm) as exc:
             raise InvalidTimeStampToken("Invalid timestamp signature") from exc
+        return method
 
     def verify(
         self,
@@ -356,7 +369,7 @@ class TSPVerifier:
         expected_digest = digest_algorithm.implementation(content_info.content).digest()
         cert_id = self._verify_signed_attributes(signer.signed_attrs, expected_digest)
         signing_cert, intermediates = self._find_signing_certificate(cert_id, certificates=signed_data.certificates)
-        self._verify_signature(
+        signature_method = self._verify_signature(
             signing_cert=signing_cert, signer_info=signer, digest_algorithm=digest_algorithm, config=expect_config
         )
         gen_time = info.gen_time.as_datetime()
@@ -366,5 +379,10 @@ class TSPVerifier:
             verification_time = gen_time
         elif verification_time is not None and gen_time > verification_time:
             raise InvalidTimeStampToken("Timestamp was issued after the verification time")
-        self._verify_certificate_chain(signing_cert, intermediates, verification_time=verification_time)
-        return VerifyResult(tst_info=info, signed_attrs=signer.signed_attrs)
+        chain = self._verify_certificate_chain(signing_cert, intermediates, verification_time=verification_time)
+        return VerifyResult(
+            tst_info=info,
+            signed_attrs=signer.signed_attrs,
+            certificate_chain=chain,
+            signature_method=signature_method,
+        )

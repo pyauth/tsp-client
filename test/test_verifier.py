@@ -177,7 +177,8 @@ class TestTSPVerifier(unittest.TestCase):
         with self.assertRaisesRegex(InvalidTimeStampToken, "certificate chain"):
             self.verifier.verify(token, message=b"abc")
         self.verifier.verify(token, message=b"abc", verification_time=issued)
-        self.verifier.verify(token, message=b"abc", verification_time="gen_time")
+        result = self.verifier.verify(token, message=b"abc", verification_time="gen_time")
+        self.assertEqual(result.certificate_chain[1], self.intermediate[0])
 
         after_expiry = self._token(gen_time=issued + timedelta(hours=2))
         with self.assertRaisesRegex(InvalidTimeStampToken, "certificate chain"):
@@ -280,6 +281,18 @@ class TestTSPVerifier(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(InvalidInput):
                 TSPVerifier(ca_store=store, **source)
 
+    def test_verified_signer_and_chain(self):
+        tsa = _certificate("Test TSA", ca=False, issuer=self.intermediate, eku=ExtendedKeyUsageOID.TIME_STAMPING)
+        token = self._token(tsa=tsa, signer_hash=hashes.SHA384())
+        unrelated, _ = _certificate("Unrelated CA", ca=True)
+        # Only the local store supplies the trust anchor. The token includes an unrelated certificate.
+        token.content.certificates = [unrelated, self.intermediate[0], tsa[0]]
+        result = self.verifier.verify(asn1.encode_der(token), message=b"abc")
+        self.assertEqual(result.signing_certificate, tsa[0])
+        self.assertEqual(result.certificate_chain, (tsa[0], self.intermediate[0], self.root[0]))
+        self.assertEqual(result.signature_method, SignatureMethod.ECDSA_SHA384)
+        self.assertEqual(result.digest_algorithm, DigestAlgorithm.SHA256)
+
     def test_signing_certificate_hash(self):
         legacy = asn1.encode_der(self._token(legacy_cert_id=True))
         v2 = asn1.encode_der(self._token(cert_hash=hashes.SHA1()))
@@ -356,7 +369,8 @@ class TestTSPVerifier(unittest.TestCase):
                 for config in (_SHA1_DIGEST_CONFIG, SignatureConfiguration(signature_methods=methods)):
                     with self.assertRaises(InvalidTimeStampToken):
                         self.verifier.verify(data, expect_config=config)
-                self.verifier.verify(data, expect_config=allowed)
+                result = self.verifier.verify(data, expect_config=allowed)
+                self.assertEqual(result.signature_method, SignatureMethod.ECDSA_SHA1)
                 with self.assertRaises(InvalidTimeStampToken):
                     self.verifier.verify(data)
 
