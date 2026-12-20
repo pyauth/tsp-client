@@ -90,9 +90,14 @@ class SignatureConfiguration:
             raise InvalidTimeStampToken(f"Signature method {method.name} forbidden by configuration")
 
 
-def _validate_tsa_usage(policy, cert, usage: x509.ExtendedKeyUsage) -> None:
-    if x509.ExtendedKeyUsageOID.TIME_STAMPING not in usage:
-        raise ValueError("Signing certificate is not a timestamping certificate")
+def _validate_tsa_extended_key_usage(policy, cert, usage: x509.ExtendedKeyUsage) -> None:
+    if list(usage) != [x509.ExtendedKeyUsageOID.TIME_STAMPING]:
+        raise ValueError("TSA certificate must be dedicated to timestamping")
+
+
+def _validate_tsa_key_usage(policy, cert, usage: x509.KeyUsage | None) -> None:
+    if usage is not None and not (usage.digital_signature or usage.content_commitment):
+        raise ValueError("TSA certificate key usage does not permit signing")
 
 
 def _validate_ca_usage(policy, cert, usage: x509.ExtendedKeyUsage | None) -> None:
@@ -231,9 +236,9 @@ class TSPVerifier:
             PolicyBuilder()
             .store(self._load_ca_store())
             .extension_policies(
-                ee_policy=ExtensionPolicy.permit_all().require_present(
-                    x509.ExtendedKeyUsage, Criticality.AGNOSTIC, _validate_tsa_usage
-                ),
+                ee_policy=ExtensionPolicy.permit_all()
+                .require_present(x509.ExtendedKeyUsage, Criticality.CRITICAL, _validate_tsa_extended_key_usage)
+                .may_be_present(x509.KeyUsage, Criticality.AGNOSTIC, _validate_tsa_key_usage),
                 ca_policy=ExtensionPolicy.webpki_defaults_ca().may_be_present(
                     x509.ExtendedKeyUsage, Criticality.AGNOSTIC, _validate_ca_usage
                 ),

@@ -27,7 +27,7 @@ from tsp_client import (
 )
 from tsp_client import asn1 as tsp
 from tsp_client.exceptions import TSPClientSigningError
-from tsp_client.testing import _attribute, _certificate, _timestamp_token
+from tsp_client.testing import _attribute, _certificate, _key_usage, _timestamp_token
 
 _SHA1_DIGEST_CONFIG = SignatureConfiguration(
     digest_algorithms=frozenset({DigestAlgorithm.SHA1, DigestAlgorithm.SHA256})
@@ -58,8 +58,9 @@ class TestTSPVerifier(unittest.TestCase):
         signer_hash=hashes.SHA256(),
         nonce=None,
         extra_attrs=(),
+        **leaf_options,
     ):
-        leaf, key = _certificate("Test TSA", ca=False, issuer=self.intermediate, eku=eku)
+        leaf, key = _certificate("Test TSA", ca=False, issuer=self.intermediate, eku=eku, **leaf_options)
         info = tsp.TSTInfo(
             version=1,
             policy=x509.ObjectIdentifier("1.2.3.4"),
@@ -290,9 +291,29 @@ class TestTSPVerifier(unittest.TestCase):
                 self.verifier.verify(token, expect_config=config)
 
     def test_wrong_extended_key_usage(self):
-        for eku in (None, ExtendedKeyUsageOID.CLIENT_AUTH):
+        multiple = x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING, ExtendedKeyUsageOID.CLIENT_AUTH])
+        for eku in (None, ExtendedKeyUsageOID.CLIENT_AUTH, multiple):
             with self.subTest(eku=eku), self.assertRaises(InvalidTimeStampToken):
                 self.verifier.verify(asn1.encode_der(self._token(eku=eku)), message=b"abc")
+
+    def test_noncritical_timestamping_eku(self):
+        token = self._token(eku_critical=False)
+        with self.assertRaises(InvalidTimeStampToken):
+            self.verifier.verify(asn1.encode_der(token), message=b"abc")
+
+    def test_key_usage_excludes_signing(self):
+        token = self._token(leaf_key_usage=_key_usage(key_agreement=True))
+        with self.assertRaises(InvalidTimeStampToken):
+            self.verifier.verify(asn1.encode_der(token), message=b"abc")
+
+    def test_allowed_signing_key_usages(self):
+        for usage in (
+            None,
+            _key_usage(content_commitment=True),
+            _key_usage(digital_signature=True, content_commitment=True),
+        ):
+            with self.subTest(usage=usage):
+                self.verifier.verify(asn1.encode_der(self._token(leaf_key_usage=usage)), message=b"abc")
 
     def test_wrong_ca_extended_key_usage(self):
         self.intermediate = _certificate("Test CA", ca=True, issuer=self.root, eku=ExtendedKeyUsageOID.CLIENT_AUTH)

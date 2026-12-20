@@ -16,28 +16,35 @@ from .signer import SigningSettings
 from .verifier import TSPVerifier
 
 
-def _certificate(
-    name: str,
-    *,
-    ca: bool,
-    issuer: tuple[x509.Certificate, ec.EllipticCurvePrivateKey] | None = None,
-    eku: x509.ObjectIdentifier | None = None,
-) -> tuple[x509.Certificate, ec.EllipticCurvePrivateKey]:
-    key = ec.generate_private_key(ec.SECP256R1())
-    subject = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, name)])
-    issuer_name, issuer_key = (issuer[0].subject, issuer[1]) if issuer else (subject, key)
-    now = datetime.now(timezone.utc)
-    usage = x509.KeyUsage(
-        digital_signature=not ca,
-        content_commitment=False,
+def _key_usage(
+    *, ca: bool = False, digital_signature: bool = False, content_commitment: bool = False, key_agreement: bool = False
+) -> x509.KeyUsage:
+    return x509.KeyUsage(
+        digital_signature=digital_signature,
+        content_commitment=content_commitment,
         key_encipherment=False,
         data_encipherment=False,
-        key_agreement=False,
+        key_agreement=key_agreement,
         key_cert_sign=ca,
         crl_sign=ca,
         encipher_only=False,
         decipher_only=False,
     )
+
+
+def _certificate(
+    name: str,
+    *,
+    ca: bool,
+    issuer: tuple[x509.Certificate, ec.EllipticCurvePrivateKey] | None = None,
+    eku: x509.ObjectIdentifier | x509.ExtendedKeyUsage | None = None,
+    eku_critical: bool = True,
+    leaf_key_usage: x509.KeyUsage | None = _key_usage(digital_signature=True),
+) -> tuple[x509.Certificate, ec.EllipticCurvePrivateKey]:
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, name)])
+    issuer_name, issuer_key = (issuer[0].subject, issuer[1]) if issuer else (subject, key)
+    now = datetime.now(timezone.utc)
     builder = (
         x509.CertificateBuilder()
         .subject_name(subject)
@@ -47,12 +54,16 @@ def _certificate(
         .not_valid_before(now - timedelta(days=1))
         .not_valid_after(now + timedelta(days=1))
         .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
-        .add_extension(usage, critical=True)
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
         .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer_key.public_key()), critical=False)
     )
+    usage = _key_usage(ca=True) if ca else leaf_key_usage
+    if usage is not None:
+        builder = builder.add_extension(usage, critical=True)
+    if isinstance(eku, x509.ObjectIdentifier):
+        eku = x509.ExtendedKeyUsage([eku])
     if eku is not None:
-        builder = builder.add_extension(x509.ExtendedKeyUsage([eku]), critical=True)
+        builder = builder.add_extension(eku, critical=eku_critical)
     return builder.sign(issuer_key, hashes.SHA256()), key
 
 
