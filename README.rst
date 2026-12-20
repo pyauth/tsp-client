@@ -73,7 +73,7 @@ endpoint.
     settings = SigningSettings(tsp_server="http://timestamp.globalsign.com/tsa/r45standard")
     signed = TSPSigner().sign(message, signing_settings=settings)
 
-The **In CA/B trust roots** column shows whether the timestamp signer's certificate chains to a root in ``certifi``.
+The **CA/B trusted** column shows whether the timestamp signer's certificate chains to a root in ``certifi``.
 For a **No** entry, follow the footnote to prepare a PEM file for that provider.
 Pass the file to ``TSPVerifier`` and use the same verifier for signing and checking saved tokens.
 
@@ -101,7 +101,7 @@ qualification or certificate revocation.
 
    * - Provider
      - RFC 3161 endpoint
-     - In CA/B trust roots
+     - CA/B trusted
      - eIDAS qualified
      - Free use
    * - DigiCert_ (default)
