@@ -78,7 +78,6 @@ The signer rejects timestamps with a SHA-1 message imprint or a SHA-1 signature.
 Each endpoint in the table accepted requests without credentials in our tests. Check the provider's terms
 before sending bulk requests.
 
-The **CA/B trusted** column shows whether the timestamp signer's certificate chains to a root in ``certifi``.
 The eIDAS column applies to the service at each URL. To confirm qualification, check the timestamp signer
 or its issuing CA against the `EU/EEA trusted lists <https://eidas.ec.europa.eu/efda/trust-services/browse/eidas/tls/>`_
 at the time of issuance. tsp-client verifies tokens against your trust store but does not check eIDAS
@@ -89,27 +88,22 @@ qualification or certificate revocation.
 
    * - Provider
      - RFC 3161 endpoint
-     - CA/B trusted
      - eIDAS qualified
      - Free use
-   * - Sigstore_ (default)
+   * - Sigstore_ (default) [#sigstore-ca]_
      - ``https://timestamp.sigstore.dev/api/v1/timestamp``
-     - No [#sigstore-ca]_
      - No
      - Free for `developers and software providers <https://docs.sigstore.dev/about/overview/>`_.
-   * - `GitHub <https://docs.github.com/en/actions/concepts/security/artifact-attestations>`__
+   * - `GitHub <https://docs.github.com/en/actions/concepts/security/artifact-attestations>`__ [#github-ca]_
      - ``https://timestamp.githubapp.com/api/v1/timestamp``
-     - No [#github-ca]_
      - No
      - Used for artifact attestations. No free quota specified for standalone requests.
-   * - Microsoft_
+   * - Microsoft_ [#microsoft-ca]_
      - ``https://timestamp.acs.microsoft.com``
-     - No [#microsoft-ca]_
      - No
      - Recommended for Artifact Signing subscribers. No separate free TSA quota specified.
-   * - APED_
+   * - APED_ [#aped-ca]_
      - ``https://timestamp.aped.gov.gr/qtss``
-     - No [#aped-ca]_
      - Yes
      - No free quota specified. APED allows `standalone use`_ but defines subscribers as individuals
        with qualified signing certificates.
