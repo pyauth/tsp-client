@@ -139,6 +139,16 @@ The European Union maintains a list of trusted TSAs as part of the `eIDAS dashbo
 <https://esignature.ec.europa.eu/efda/tl-browser/>`_, however this list only serves as a root of trust and does not link
 directly to the TSA endpoints of listed providers.
 
+Verifying archived timestamps
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+If a certificate in the TSA's chain has expired, you can check whether the chain was valid when the timestamp was issued.
+
+.. code-block:: python
+
+    from tsp_client import TSPVerifier
+
+    verified = TSPVerifier().verify(archived_token, message=message, verification_time="gen_time")
+
 Verifying legacy timestamps
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 SHA-1 is not secure for use in digital signatures. tsp-client rejects SHA-1 based signatures and TSP certificates when signing.

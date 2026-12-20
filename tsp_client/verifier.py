@@ -30,7 +30,7 @@ is acceptable for the application.
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 import certifi
 from cryptography import x509
@@ -213,13 +213,13 @@ class TSPVerifier:
             return legacy_cert_id
         raise InvalidTimeStampToken("Unable to extract signing certificate ID")
 
-    def _verify_signing_certificate(
+    def _find_signing_certificate(
         self,
         cert_id: tsp.ESSCertID | tsp.ESSCertIDv2,
         *,
         certificates: list[x509.Certificate],
         config: SignatureConfiguration,
-    ) -> x509.Certificate:
+    ) -> tuple[x509.Certificate, list[x509.Certificate]]:
         algorithm = config._check_digest_algorithm(cert_id.hash_algorithm_oid).hash_algorithm
         tsa_cert = None
         intermediates = []
@@ -230,7 +230,15 @@ class TSPVerifier:
                 intermediates.append(cert)
         if tsa_cert is None:
             raise InvalidTimeStampToken("Unable to locate signing certificate")
+        return tsa_cert, intermediates
 
+    def _verify_certificate_chain(
+        self,
+        signing_cert: x509.Certificate,
+        intermediates: list[x509.Certificate],
+        *,
+        verification_time: datetime | None,
+    ) -> None:
         # The default client verifier expects TLS client authentication, including on issuing CAs.
         builder = (
             PolicyBuilder()
@@ -244,8 +252,10 @@ class TSPVerifier:
                 ),
             )
         )
+        if verification_time is not None:
+            builder = builder.time(verification_time)
         try:
-            return builder.build_client_verifier().verify(tsa_cert, intermediates).chain[0]
+            builder.build_client_verifier().verify(signing_cert, intermediates)
         except VerificationError as exc:
             raise InvalidTimeStampToken(f"Invalid timestamp certificate chain: {exc}") from exc
 
@@ -290,16 +300,29 @@ class TSPVerifier:
         message: Optional[bytes] = None,
         message_digest: Optional[bytes] = None,
         nonce: Optional[int] = None,
+        verification_time: datetime | Literal["gen_time"] | None = None,
         expect_config: SignatureConfiguration = SignatureConfiguration(),
     ) -> VerifyResult:
         """Verify a timestamp offline using the token's certificates and local trust store.
 
-        The certificate chain must be valid at the current time. The TSA certificate must
-        also have been valid at the signed generation time. This method does not check
-        revocation or perform historical chain validation.
+        By default the certificate chain is checked at the current time. Pass a
+        timezone-aware ``verification_time`` to check the chain at a specific time
+        on or after issuance.
+
+        For archived timestamps, pass ``verification_time="gen_time"`` to check the
+        chain at the signed generation time after verifying the token signature.
+        This relies on the TSA's signing key remaining secure. A compromised key
+        can be used to backdate tokens.
+
+        The TSA certificate must also have been valid at the signed generation time.
+        Supply the trust anchors appropriate for the chosen time. Revocation is not checked.
         """
         if message is not None and message_digest is not None:
             raise InvalidInput("Expected only one of message and message_digest to be set")
+        if verification_time not in (None, "gen_time") and (
+            not isinstance(verification_time, datetime) or verification_time.utcoffset() is None
+        ):
+            raise InvalidInput('verification_time must be a timezone-aware datetime, "gen_time", or None')
         try:
             token = asn1.decode_der(tsp.ContentInfo, time_stamp_token)
             signed_data = token.content
@@ -324,12 +347,18 @@ class TSPVerifier:
         digest_algorithm = expect_config._check_digest_algorithm(signer.digest_algorithm.algorithm)
         expected_digest = digest_algorithm.implementation(content_info.content).digest()
         cert_id = self._verify_signed_attributes(signer.signed_attrs, expected_digest)
-        signing_cert = self._verify_signing_certificate(
+        signing_cert, intermediates = self._find_signing_certificate(
             cert_id, certificates=signed_data.certificates, config=expect_config
         )
         self._verify_signature(
             signing_cert=signing_cert, signer_info=signer, digest_algorithm=digest_algorithm, config=expect_config
         )
-        if not signing_cert.not_valid_before_utc <= info.gen_time.as_datetime() <= signing_cert.not_valid_after_utc:
+        gen_time = info.gen_time.as_datetime()
+        if not signing_cert.not_valid_before_utc <= gen_time <= signing_cert.not_valid_after_utc:
             raise InvalidTimeStampToken("Timestamp generation time is outside the TSA certificate validity period")
+        if verification_time == "gen_time":
+            verification_time = gen_time
+        elif verification_time is not None and gen_time > verification_time:
+            raise InvalidTimeStampToken("Timestamp was issued after the verification time")
+        self._verify_certificate_chain(signing_cert, intermediates, verification_time=verification_time)
         return VerifyResult(tst_info=info, signed_attrs=signer.signed_attrs)
