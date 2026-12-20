@@ -46,19 +46,67 @@ To provide a timestamped signature with non-repudiation verifiable via a chain o
 (time-stamp authority) server when generating timestamp tokens. TSA servers can be thought of as digital notaries.
 Verification of tokens can be done offline using your system's certificate authority (CA) trust store.
 
-By default, tsp-client uses the `DigiCert TSA server
-<https://knowledge.digicert.com/generalinformation/INFO4231.html>`_ when signing tokens. To use a different TSA, set the
-``SigningSettings.tsp_server`` attribute as follows:
+The default time-stamp authority (TSA) is `DigiCert
+<https://knowledge.digicert.com/general-information/rfc3161-compliant-time-stamp-authority-server>`_.
+To sign with GlobalSign, SSL.com or Certum, set ``SigningSettings.tsp_server`` to the provider's RFC 3161
+endpoint. These three work with the default ``certifi`` CA bundle.
 
 .. code-block:: python
 
-    from tsp_client import TSPSigner, TSPVerifier, SigningSettings
-    signing_settings = SigningSettings(tsp_server="http://rfc3161timestamp.globalsign.com/advanced")
-    signer = TSPSigner()
-    signed = signer.sign(message, signing_settings=signing_settings)
+    from tsp_client import SigningSettings, TSPSigner
 
-Both HTTP endpoints above transmit digests and tokens unencrypted. Choose a TSA that provides a SHA-2 or SHA-3
-signing certificate identifier. The signer rejects responses that rely on a legacy SHA-1 certificate identifier.
+    settings = SigningSettings(tsp_server="http://timestamp.globalsign.com/tsa/r45standard")
+    signed = TSPSigner().sign(message, signing_settings=settings)
+
+For GitHub and Microsoft, use ``TSPVerifier`` with the CA files described below.
+The signer rejects responses that rely on a legacy SHA-1 certificate identifier.
+
+Each endpoint accepted requests without credentials in our tests. Check the provider's terms before sending
+bulk requests. HTTP endpoints transmit digests and tokens unencrypted.
+
+.. list-table:: Recommended timestamp authorities
+   :header-rows: 1
+
+   * - Provider
+     - RFC 3161 endpoint
+     - Free use
+   * - DigiCert_ (default)
+     - ``http://timestamp.digicert.com``
+     - No free quota or rate limit specified for standalone requests.
+   * - GlobalSign_
+     - ``http://timestamp.globalsign.com/tsa/r45standard``
+     - Reasonable use is included for code signing subscribers. Excessive use may lead to
+       `fees or suspension <https://www.globalsign.com/en/repository/GlobalSign-Subscriber-Agreement.pdf#page=6>`_.
+   * - `GitHub <https://docs.github.com/en/actions/concepts/security/artifact-attestations>`__ [#github-ca]_
+     - ``https://timestamp.githubapp.com/api/v1/timestamp``
+     - Used for artifact attestations. No free quota specified for standalone requests.
+   * - Microsoft_ [#microsoft-ca]_
+     - ``http://timestamp.acs.microsoft.com``
+     - Recommended for Artifact Signing subscribers. No separate free TSA quota specified.
+   * - SSL.com_
+     - ``http://ts.ssl.com``
+     - No free quota specified for this code signing endpoint.
+   * - Certum_
+     - ``http://time.certum.pl``
+     - No free quota specified for this non-qualified service.
+
+.. [#github-ca] GitHub omits the intermediate CA from its tokens. From the
+   `GitHub TSA chain <https://timestamp.githubapp.com/api/v1/timestamp/certchain>`_, save only the PEM block
+   for ``TSA intermediate``, issued by ``Internal Services Root``, as ``github-tsa.pem``.
+   Check it against `GitHub's trusted roots
+   <https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/verify-attestations-offline>`_
+   before trusting it directly with ``TSPVerifier(ca_pem_file="github-tsa.pem")``.
+
+.. [#microsoft-ca] Save the `Microsoft Identity Verification Root Certificate Authority 2020`_ certificate
+   as ``microsoft.crt``. Convert it to PEM with ``openssl x509 -inform DER -in microsoft.crt -out microsoft.pem``
+   and use ``TSPVerifier(ca_pem_file="microsoft.pem")``.
+
+.. _Microsoft Identity Verification Root Certificate Authority 2020:
+   https://www.microsoft.com/pkiops/certs/microsoft%20identity%20verification%20root%20certificate%20authority%202020.crt
+.. _GlobalSign: https://support.globalsign.com/code-signing/code-signing/code-signing-windows-7-8-and-10
+.. _Microsoft: https://learn.microsoft.com/en-us/azure/artifact-signing/concept-certificate-management
+.. _SSL.com: https://www.ssl.com/how-to/using-your-code-signing-certificate/
+.. _Certum: https://files.certum.eu/documents/manual_en/proCertum-SmartSign-en.pdf#page=28
 
 The European Union maintains a list of trusted TSAs as part of the `eIDAS dashboard
 <https://esignature.ec.europa.eu/efda/tl-browser/>`_, however this list only serves as a root of trust and does not link
