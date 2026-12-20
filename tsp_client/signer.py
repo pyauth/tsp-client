@@ -1,12 +1,12 @@
 import secrets
-import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
 import requests
-from asn1crypto import algos, tsp
+from cryptography.hazmat import asn1
 
+from . import asn1 as tsp
 from .algorithms import _DEFAULT_DIGEST_ALGORITHMS, DigestAlgorithm
 from .exceptions import InvalidInput, TSPClientSigningError
 from .verifier import TSPVerifier, VerifyResult
@@ -29,9 +29,10 @@ class TSPSigner:
 
     def _check_clock_drift(self, verify_result: VerifyResult):
         now = datetime.now(tz=timezone.utc)
-        if verify_result.tst_info["gen_time"] < now - self.max_clock_drift:
+        gen_time = verify_result.tst_info.gen_time.as_datetime()
+        if gen_time < now - self.max_clock_drift:
             raise TSPClientSigningError("Timestamp returned by server is too far in the past")
-        if verify_result.tst_info["gen_time"] > now + self.max_clock_drift:
+        if gen_time > now + self.max_clock_drift:
             raise TSPClientSigningError("Timestamp returned by server is too far in the future")
 
     def sign(
@@ -53,30 +54,31 @@ class TSPSigner:
         elif len(message_digest) != hasher.digest_size:
             raise InvalidInput(f"Expected a {hasher.digest_size}-byte digest for {digest_algorithm.name}")
 
-        nonce = int.from_bytes(secrets.token_bytes(), byteorder=sys.byteorder)
+        nonce = secrets.randbits(256)
         tsp_request = tsp.TimeStampReq(
-            {
-                "version": 1,
-                "message_imprint": tsp.MessageImprint(
-                    {
-                        "hash_algorithm": algos.DigestAlgorithm({"algorithm": hasher.name}),
-                        "hashed_message": message_digest,
-                    }
-                ),
-                "cert_req": True,
-                "nonce": nonce,
-            }
+            version=1,
+            message_imprint=tsp.MessageImprint(
+                hash_algorithm=tsp.AlgorithmIdentifier(algorithm=digest_algorithm.oid),
+                hashed_message=message_digest,
+            ),
+            cert_req=True,
+            nonce=nonce,
         )
-        res = signing_settings.transport(signing_settings.tsp_server, headers=self.headers, data=tsp_request.dump())
+        res = signing_settings.transport(
+            signing_settings.tsp_server, headers=self.headers, data=asn1.encode_der(tsp_request)
+        )
         res.raise_for_status()
-        tsp_response = tsp.TimeStampResp.load(res.content)
-        if tsp_response["status"]["status"].native != "granted":
-            raise TSPClientSigningError(
-                f"{tsp_response['status']['status'].native}: "
-                f"{tsp_response['status']['status_string'].native}, "
-                f"{tsp_response['status']['fail_info'].native}"
-            )
-        tst = tsp_response["time_stamp_token"].dump()
+        try:
+            response = asn1.decode_der(tsp.TimeStampResp, res.content)
+        except ValueError as exc:
+            raise TSPClientSigningError("Invalid timestamp response") from exc
+        status = response.status
+        if status.status != 0 or response.time_stamp_token is None:
+            detail = " ".join(status.status_string or [])
+            if status.fail_info is not None:
+                detail += f" (failInfo {status.fail_info.as_bytes().hex()})"
+            raise TSPClientSigningError(f"No timestamp granted (status {status.status}) {detail}".rstrip())
+        tst = asn1.encode_der(response.time_stamp_token)
         verify_result = self._verifier.verify(tst, nonce=nonce, message_digest=message_digest)
         self._check_clock_drift(verify_result)
         return tst
