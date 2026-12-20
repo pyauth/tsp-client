@@ -73,7 +73,7 @@ endpoint.
     settings = SigningSettings(tsp_server="http://timestamp.globalsign.com/tsa/r45standard")
     signed = TSPSigner().sign(message, signing_settings=settings)
 
-The **CA/B trusted** column shows whether the timestamp signer's certificate chains to a root in ``certifi``.
+The **In CA/B trust roots** column shows whether the timestamp signer's certificate chains to a root in ``certifi``.
 For a **No** entry, follow the footnote to prepare a PEM file for that provider.
 Pass the file to ``TSPVerifier`` and use the same verifier for signing and checking saved tokens.
 
@@ -85,7 +85,8 @@ Pass the file to ``TSPVerifier`` and use the same verifier for signing and check
     settings = SigningSettings(tsp_server="https://timestamp.aped.gov.gr/qtss", verifier=verifier)
     signed = TSPSigner().sign(message, signing_settings=settings)
 
-The signer rejects responses that rely on a legacy SHA-1 certificate identifier.
+The signer accepts SHA-1 fingerprints in signing certificate identifiers. It rejects timestamps with
+a SHA-1 message imprint or a SHA-1 signature.
 
 Each endpoint accepted requests without credentials in our tests. Check the provider's terms before sending
 bulk requests. HTTP endpoints transmit digests and tokens unencrypted.
@@ -100,7 +101,7 @@ qualification or certificate revocation.
 
    * - Provider
      - RFC 3161 endpoint
-     - CA/B trusted
+     - In CA/B trust roots
      - eIDAS qualified
      - Free use
    * - DigiCert_ (default)
@@ -138,7 +139,8 @@ qualification or certificate revocation.
      - ``https://tsa2.baltstamp.lt``
      - No [#baltstamp-ca]_
      - Yes
-     - Up to 100 requests per UTC calendar month without registration. Limit of 5 requests per second.
+     - Up to 100 requests per UTC calendar month over HTTP without registration. Limit of 5 requests
+       per second. BalTstamp documents HTTPS for registered users. Our HTTPS tests worked without credentials.
    * - APED_
      - ``https://timestamp.aped.gov.gr/qtss``
      - No [#aped-ca]_
@@ -202,10 +204,8 @@ Testing offline
 
 Verifying legacy timestamps
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
-SHA-1 is not secure for use in digital signatures. tsp-client rejects SHA-1 based signatures and TSP certificates when signing.
-Verification excludes SHA-1 by default. To verify an old token, pass the algorithms
-you expect for that call. For example, a token with a SHA-256 message imprint, an RSA-SHA256 signature and a
-legacy SHA-1 signing certificate identifier can be verified with the following settings.
+By default, verification rejects SHA-1 message imprints and signatures. To verify an old token with a SHA-1
+message imprint and an RSA-SHA256 signature, allow the expected algorithms for that call.
 
 .. code-block:: python
 
@@ -217,9 +217,9 @@ legacy SHA-1 signing certificate identifier can be verified with the following s
     )
     verified = TSPVerifier().verify(legacy_token, message=message, expect_config=config)
 
-Each set replaces its default. The digest set covers the message imprint, the signed content and the signing
-certificate identifier. A SHA-1 signature also requires its signature method, such as ``SignatureMethod.RSA_SHA1``,
-in ``signature_methods``.
+Each set replaces its default. The digest set covers the message imprint and CMS digests. A SHA-1 signature
+also requires its signature method, such as ``SignatureMethod.RSA_SHA1``, in ``signature_methods``.
+SHA-1 signing certificate identifiers need no special configuration.
 
 Authors
 -------
