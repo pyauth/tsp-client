@@ -100,54 +100,64 @@ qualification or certificate revocation.
 
    * - Provider
      - RFC 3161 endpoint
+     - Supports HTTPS
      - CA/B trusted
      - eIDAS qualified
      - Free use
    * - DigiCert_ (default)
      - ``http://timestamp.digicert.com``
+     - No
      - Yes
      - No
      - No free quota or rate limit specified for standalone requests.
    * - GlobalSign_
      - ``http://timestamp.globalsign.com/tsa/r45standard``
+     - No
      - Yes
      - No
      - Reasonable use is included for code signing subscribers. Excessive use may lead to
        `fees or suspension <https://www.globalsign.com/en/repository/GlobalSign-Subscriber-Agreement.pdf#page=6>`_.
    * - `GitHub <https://docs.github.com/en/actions/concepts/security/artifact-attestations>`__
      - ``https://timestamp.githubapp.com/api/v1/timestamp``
+     - Yes
      - No [#github-ca]_
      - No
      - Used for artifact attestations. No free quota specified for standalone requests.
    * - Microsoft_
      - ``https://timestamp.acs.microsoft.com``
+     - Yes
      - No [#microsoft-ca]_
      - No
      - Recommended for Artifact Signing subscribers. No separate free TSA quota specified.
    * - SSL.com_
      - ``http://ts.ssl.com``
+     - No
      - Yes
      - No
      - No free quota specified.
    * - Certum_
      - ``http://time.certum.pl``
+     - No
      - Yes
      - No
      - No free quota specified.
    * - BalTstamp_
      - ``https://tsa2.baltstamp.lt``
+     - Yes
      - No [#baltstamp-ca]_
      - Yes
      - Up to 100 requests per UTC calendar month over HTTP without registration. Limit of 5 requests
        per second. BalTstamp documents HTTPS for registered users. Our HTTPS tests worked without credentials.
    * - APED_
      - ``https://timestamp.aped.gov.gr/qtss``
+     - Yes
      - No [#aped-ca]_
      - Yes
      - No free quota specified. APED allows `standalone use`_ but defines subscribers as individuals
        with qualified signing certificates.
    * - BOSA_
      - ``http://tsa.belgium.be/connect``
+     - No
      - No [#bosa-ca]_
      - Yes
      - Free for noncommercial use, subject to volume limits.
