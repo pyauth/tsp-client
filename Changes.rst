@@ -1,3 +1,20 @@
+Changes for v1.1.0 (2026-12-20)
+===============================
+
+-  Expose verified timestamps
+
+-  Add a mock TSA class for testing
+
+-  Document timestamp providers, usage limits and trust settings
+
+-  Return typed timestamp data
+
+-  Use cryptography for timestamp and CMS encoding and decoding; remove
+   asn1crypto
+
+-  Reject SHA-1 when signing and require explicit opt-in for
+   verification
+
 Changes for v1.0.0 (2026-12-20)
 ===============================
 
