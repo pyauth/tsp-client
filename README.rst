@@ -114,10 +114,6 @@ qualification or certificate revocation.
      - No free quota specified. APED allows `standalone use`_ but defines subscribers as individuals
        with qualified signing certificates.
 
-DigiCert_ (``http://timestamp.digicert.com``), GlobalSign_ (``http://timestamp.globalsign.com/tsa/r45standard``),
-and BOSA_ (``http://tsa.belgium.be/connect``) are known alternatives that do not support HTTPS and therefore
-pose confidentiality risks.
-
 .. [#sigstore-ca] tsp-client bundles Sigstore's `TSA root certificate
    <https://github.com/sigstore/root-signing/blob/main/targets/trusted_root.json>`_ and trusts it by default.
 
@@ -134,6 +130,10 @@ pose confidentiality risks.
 
 .. [#aped-ca] Download the `APED Qualified Timestamping Issuing CA`_ certificate as ``APEDTSA.crt``.
    Run ``openssl x509 -inform DER -in APEDTSA.crt -out aped.pem``.
+
+DigiCert_ (``http://timestamp.digicert.com``), GlobalSign_ (``http://timestamp.globalsign.com/tsa/r45standard``),
+and BOSA_ (``http://tsa.belgium.be/connect``) are known alternatives that do not support HTTPS and therefore
+pose confidentiality risks.
 
 .. _Microsoft Identity Verification Root Certificate Authority 2020:
    https://www.microsoft.com/pkiops/certs/microsoft%20identity%20verification%20root%20certificate%20authority%202020.crt
