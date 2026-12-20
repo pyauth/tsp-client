@@ -29,6 +29,7 @@ is acceptable for the application.
 
 from dataclasses import dataclass
 from datetime import datetime
+from importlib.resources import files
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -134,6 +135,8 @@ class VerifyResult:
 
 
 class TSPVerifier:
+    """Trust certifi roots and the bundled Sigstore TSA root unless custom trust anchors are supplied."""
+
     require_ess_cert_id_v2 = False
 
     def __init__(
@@ -167,9 +170,11 @@ class TSPVerifier:
             return self.ca_store
         roots = []
         ca_pem_file = self.ca_pem_file
-        if ca_pem_file is None and self.ca_path is None:
-            ca_pem_file = certifi.where()
         try:
+            if ca_pem_file is None and self.ca_path is None:
+                ca_pem_file = certifi.where()
+                sigstore_root = files("tsp_client").joinpath("sigstore-tsa-root.pem")
+                roots.append(x509.load_pem_x509_certificate(sigstore_root.read_bytes()))
             if ca_pem_file is not None:
                 roots.extend(x509.load_pem_x509_certificates(Path(ca_pem_file).read_bytes()))
             if self.ca_path is not None:

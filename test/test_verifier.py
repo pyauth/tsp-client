@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from cryptography import x509
 from cryptography.hazmat import asn1
@@ -114,6 +114,25 @@ class TestTSPVerifier(unittest.TestCase):
             cert_id = attrs[tsp.SIGNING_CERTIFICATE_V2].parse(tsp.SigningCertificateV2).certs[0]
             self.assertIsNone(cert_id.hash_algorithm)
             self.assertEqual(cert_id.hash_algorithm_oid, DigestAlgorithm.SHA256.oid)
+
+    def test_default_trust_includes_certifi(self):
+        token = asn1.encode_der(self._token())
+        with self.assertRaisesRegex(InvalidTimeStampToken, "certificate chain"):
+            TSPVerifier().verify(token, message=b"abc")
+        with patch("certifi.where", return_value=str(self.ca_file)):
+            TSPVerifier().verify(token, message=b"abc")
+
+    def test_sigstore_default_trust(self):
+        # Captured from Sigstore with TSPSigner().sign(b"abc").
+        token = Path(__file__).with_name("sigstore.tst").read_bytes()
+        TSPVerifier().verify(token, message=b"abc", verification_time="gen_time")
+        for verifier in (
+            self.verifier,
+            TSPVerifier(ca_path=str(self.ca_file.parent)),
+            TSPVerifier(ca_store=Store([self.root[0]])),
+        ):
+            with self.subTest(verifier=verifier), self.assertRaisesRegex(InvalidTimeStampToken, "certificate chain"):
+                verifier.verify(token, message=b"abc", verification_time="gen_time")
 
     def test_tsa_certificate_validity_at_issuance(self):
         tsa = _certificate("Test TSA", ca=False, issuer=self.intermediate, eku=ExtendedKeyUsageOID.TIME_STAMPING)

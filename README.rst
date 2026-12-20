@@ -56,26 +56,13 @@ If a certificate in the TSA's chain has expired, you can check whether the chain
 
 Specifying a custom TSA
 ~~~~~~~~~~~~~~~~~~~~~~~
-To provide a timestamped signature with non-repudiation verifiable via a chain of trust, TSP requires the use of a TSA
-(time-stamp authority) server when generating timestamp tokens. TSA servers can be thought of as digital notaries.
-By default, ``TSPVerifier`` verifies tokens offline using Mozilla's root certificates from
-`certifi <https://pypi.org/project/certifi/>`_.
+By default, ``TSPSigner`` sends the message digest to the Sigstore_ time-stamp authority (TSA) over HTTPS.
+``TSPVerifier`` verifies tokens offline using Sigstore's TSA root certificate and Mozilla's root certificates
+from `certifi <https://pypi.org/project/certifi/>`_.
 
-The default time-stamp authority (TSA) is `DigiCert
-<https://knowledge.digicert.com/general-information/rfc3161-compliant-time-stamp-authority-server>`_.
-To sign with a different TSA, set ``SigningSettings.tsp_server`` to the provider's RFC 3161
-endpoint.
-
-.. code-block:: python
-
-    from tsp_client import SigningSettings, TSPSigner
-
-    settings = SigningSettings(tsp_server="http://timestamp.globalsign.com/tsa/r45standard")
-    signed = TSPSigner().sign(message, signing_settings=settings)
-
-The **CA/B trusted** column shows whether the timestamp signer's certificate chains to a root in ``certifi``.
-For a **No** entry, follow the footnote to prepare a PEM file for that provider.
-Pass the file to ``TSPVerifier`` and use the same verifier for signing and checking saved tokens.
+To use another TSA, set ``SigningSettings.tsp_server`` to its RFC 3161 endpoint. If the TSA requires a
+separate certificate, follow the provider's footnote below and use the same verifier for signing and
+checking saved tokens. Supplying ``ca_pem_file``, ``ca_path`` or ``ca_store`` replaces the default trust store.
 
 .. code-block:: python
 
@@ -84,11 +71,12 @@ Pass the file to ``TSPVerifier`` and use the same verifier for signing and check
     verifier = TSPVerifier(ca_pem_file="aped.pem")
     settings = SigningSettings(tsp_server="https://timestamp.aped.gov.gr/qtss", verifier=verifier)
     signed = TSPSigner().sign(message, signing_settings=settings)
+    verified = verifier.verify(signed, message=message)
 
 The signer rejects timestamps with a SHA-1 message imprint or a SHA-1 signature.
 
-Each endpoint accepted requests without credentials in our tests. Check the provider's terms before sending
-bulk requests. HTTP endpoints transmit digests and tokens unencrypted.
+Each endpoint in the table accepted requests without credentials in our tests. Check the provider's terms
+before sending bulk requests.
 
 The eIDAS column applies to the service at each URL. To confirm qualification, check the timestamp signer
 or its issuing CA against the `EU/EEA trusted lists <https://eidas.ec.europa.eu/efda/trust-services/browse/eidas/tls/>`_
@@ -100,67 +88,28 @@ qualification or certificate revocation.
 
    * - Provider
      - RFC 3161 endpoint
-     - Supports HTTPS
-     - CA/B trusted
      - eIDAS qualified
      - Free use
-   * - DigiCert_ (default)
-     - ``http://timestamp.digicert.com``
+   * - Sigstore_ (default) [#sigstore-ca]_
+     - ``https://timestamp.sigstore.dev/api/v1/timestamp``
      - No
-     - Yes
-     - No
-     - No free quota or rate limit specified for standalone requests.
-   * - GlobalSign_
-     - ``http://timestamp.globalsign.com/tsa/r45standard``
-     - No
-     - Yes
-     - No
-     - Reasonable use is included for code signing subscribers. Excessive use may lead to
-       `fees or suspension <https://www.globalsign.com/en/repository/GlobalSign-Subscriber-Agreement.pdf#page=6>`_.
-   * - `GitHub <https://docs.github.com/en/actions/concepts/security/artifact-attestations>`__
+     - Free for `developers and software providers <https://docs.sigstore.dev/about/overview/>`_.
+   * - `GitHub <https://docs.github.com/en/actions/concepts/security/artifact-attestations>`__ [#github-ca]_
      - ``https://timestamp.githubapp.com/api/v1/timestamp``
-     - Yes
-     - No [#github-ca]_
      - No
      - Used for artifact attestations. No free quota specified for standalone requests.
-   * - Microsoft_
+   * - Microsoft_ [#microsoft-ca]_
      - ``https://timestamp.acs.microsoft.com``
-     - Yes
-     - No [#microsoft-ca]_
      - No
      - Recommended for Artifact Signing subscribers. No separate free TSA quota specified.
-   * - SSL.com_
-     - ``http://ts.ssl.com``
-     - No
-     - Yes
-     - No
-     - No free quota specified.
-   * - Certum_
-     - ``http://time.certum.pl``
-     - No
-     - Yes
-     - No
-     - No free quota specified.
-   * - BalTstamp_
-     - ``https://tsa2.baltstamp.lt``
-     - Yes
-     - No [#baltstamp-ca]_
-     - Yes
-     - Up to 100 requests per UTC calendar month over HTTP without registration. Limit of 5 requests
-       per second. BalTstamp documents HTTPS for registered users. Our HTTPS tests worked without credentials.
-   * - APED_
+   * - APED_ [#aped-ca]_
      - ``https://timestamp.aped.gov.gr/qtss``
-     - Yes
-     - No [#aped-ca]_
      - Yes
      - No free quota specified. APED allows `standalone use`_ but defines subscribers as individuals
        with qualified signing certificates.
-   * - BOSA_
-     - ``http://tsa.belgium.be/connect``
-     - No
-     - No [#bosa-ca]_
-     - Yes
-     - Free for noncommercial use, subject to volume limits.
+
+.. [#sigstore-ca] tsp-client bundles Sigstore's `TSA root certificate
+   <https://github.com/sigstore/root-signing/blob/main/targets/trusted_root.json>`_ and trusts it by default.
 
 .. [#github-ca] GitHub omits the intermediate CA from its tokens. From the
    `GitHub TSA chain <https://timestamp.githubapp.com/api/v1/timestamp/certchain>`_, save only the PEM block
@@ -173,30 +122,23 @@ qualification or certificate revocation.
    as ``microsoft.crt``. Convert it to PEM with ``openssl x509 -inform DER -in microsoft.crt -out microsoft.pem``
    and use ``TSPVerifier(ca_pem_file="microsoft.pem")``.
 
-.. [#baltstamp-ca] Download `Certificates 2026`_ from `BalTstamp's repository`_. In the extracted directory,
-   run ``cat tsa01.crt tsa02.crt > baltstamp.pem`` to trust both signing certificates. Update this file
-   when BalTstamp rotates its signing certificates.
-
 .. [#aped-ca] Download the `APED Qualified Timestamping Issuing CA`_ certificate as ``APEDTSA.crt``.
    Run ``openssl x509 -inform DER -in APEDTSA.crt -out aped.pem``.
 
-.. [#bosa-ca] Download Belgium's `Timestamp CA`_ certificate as ``tsca202101.crt``.
-   Run ``openssl x509 -inform DER -in tsca202101.crt -out bosa.pem``.
+DigiCert_ (``http://timestamp.digicert.com``), GlobalSign_ (``http://timestamp.globalsign.com/tsa/r45standard``),
+and BOSA_ (``http://tsa.belgium.be/connect``) are known alternatives that do not support HTTPS and therefore
+pose confidentiality risks.
 
 .. _Microsoft Identity Verification Root Certificate Authority 2020:
    https://www.microsoft.com/pkiops/certs/microsoft%20identity%20verification%20root%20certificate%20authority%202020.crt
-.. _GlobalSign: https://support.globalsign.com/code-signing/code-signing/code-signing-windows-7-8-and-10
+.. _Sigstore: https://docs.sigstore.dev/cosign/verifying/timestamps/
 .. _Microsoft: https://learn.microsoft.com/en-us/azure/artifact-signing/concept-certificate-management
-.. _SSL.com: https://www.ssl.com/how-to/using-your-code-signing-certificate/
-.. _Certum: https://files.certum.eu/documents/manual_en/proCertum-SmartSign-en.pdf#page=28
-.. _BalTstamp: https://baltstamp.lt/wp-content/uploads/BalTstamp_TSA_disclosure_statement_2026-03-03.pdf#page=1
 .. _APED: https://pki.aped.gov.gr/repository/downloads/CP-CPS_APED_en_v1.1.pdf#page=60
 .. _standalone use: https://pki.aped.gov.gr/repository/downloads/pdstsa-en-v1.1.pdf#page=3
+.. _DigiCert: https://knowledge.digicert.com/general-information/rfc3161-compliant-time-stamp-authority-server
+.. _GlobalSign: https://support.globalsign.com/code-signing/code-signing/code-signing-windows-7-8-and-10
 .. _BOSA: https://repository.eid.belgium.be/downloads/timestamp/en/timestamping.pdf
-.. _Certificates 2026: https://baltstamp.lt/wp-content/uploads/baltstamp-certs-202603.zip
-.. _BalTstamp's repository: https://baltstamp.lt/en/documentation/
 .. _APED Qualified Timestamping Issuing CA: https://pki.aped.gov.gr/ca/APEDTSA.crt
-.. _Timestamp CA: https://crt.eidpki.belgium.be/ts/tsca202101.crt
 
 Testing offline
 ~~~~~~~~~~~~~~~
