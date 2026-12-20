@@ -4,7 +4,7 @@ lint:
 	mypy --check-untyped-defs tsp_client
 
 test:
-	coverage run --source=tsp_client -m unittest discover -s test -v
+	coverage run -m unittest discover -s test -v
 
 init_docs:
 	cd docs; sphinx-quickstart

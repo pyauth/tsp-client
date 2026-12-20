@@ -32,4 +32,3 @@ npm-debug.log
 
 # Python coverage
 .coverage
-/coverage.xml

@@ -57,6 +57,10 @@ version-file = "tsp_client/version.py"
 [tool.hatch.build.targets.sdist]
 exclude = ["/AGENTS.md"]
 
+[tool.coverage.run]
+source = ["tsp_client"]
+omit = ["tsp_client/version.py"]
+
 [tool.ruff]
 line-length = 120
 

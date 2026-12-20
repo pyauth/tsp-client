@@ -24,10 +24,9 @@ jobs:
       - run: make install
       - run: make lint
       - run: make test
-      - run: coverage xml
+      - name: Show test coverage
         if: matrix.python-version == '3.12' && matrix.os == 'ubuntu-latest'
-      - uses: codecov/codecov-action@v7
-        if: matrix.python-version == '3.12' && matrix.os == 'ubuntu-latest'
+        run: coverage report --format=markdown --show-missing >> "$GITHUB_STEP_SUMMARY"
 
   ruff:
     runs-on: ubuntu-latest
