@@ -1,7 +1,7 @@
 import hashlib
 import unittest
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.x509.oid import ExtendedKeyUsageOID
+from cryptography.x509.verification import Store
 
 from tsp_client import (
     DigestAlgorithm,
@@ -26,53 +27,15 @@ from tsp_client import (
 )
 from tsp_client import asn1 as tsp
 from tsp_client.exceptions import TSPClientSigningError
+from tsp_client.testing import _attribute, _certificate, _timestamp_token
 
 _SHA1_DIGEST_CONFIG = SignatureConfiguration(
     digest_algorithms=frozenset({DigestAlgorithm.SHA1, DigestAlgorithm.SHA256})
 )
 
 
-def _attribute(oid, *values):
-    encoded = [asn1.decode_der(asn1.TLV, asn1.encode_der(value)) for value in values]
-    return tsp.Attribute(type=oid, values=asn1.SetOf(encoded))
-
-
 def _digest_identifier(algorithm):
     return tsp.AlgorithmIdentifier(algorithm=DigestAlgorithm(algorithm.name).oid)
-
-
-def _certificate(name, *, ca, issuer=None, eku=None):
-    key = ec.generate_private_key(ec.SECP256R1())
-    subject = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, name)])
-    issuer_name, issuer_key = (issuer[0].subject, issuer[1]) if issuer else (subject, key)
-    now = datetime.now(timezone.utc)
-    usage = x509.KeyUsage(
-        digital_signature=not ca,
-        content_commitment=False,
-        key_encipherment=False,
-        data_encipherment=False,
-        key_agreement=False,
-        key_cert_sign=ca,
-        crl_sign=ca,
-        encipher_only=False,
-        decipher_only=False,
-    )
-    builder = (
-        x509.CertificateBuilder()
-        .subject_name(subject)
-        .issuer_name(issuer_name)
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - timedelta(days=1))
-        .not_valid_after(now + timedelta(days=1))
-        .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
-        .add_extension(usage, critical=True)
-        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
-        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer_key.public_key()), critical=False)
-    )
-    if eku is not None:
-        builder = builder.add_extension(x509.ExtendedKeyUsage([eku]), critical=True)
-    return builder.sign(issuer_key, hashes.SHA256()), key
 
 
 class TestTSPVerifier(unittest.TestCase):
@@ -126,28 +89,15 @@ class TestTSPVerifier(unittest.TestCase):
                 *extra_attrs,
             ]
         )
-        signature_oid = {
-            "sha1": x509.SignatureAlgorithmOID.ECDSA_WITH_SHA1,
-            "sha256": x509.SignatureAlgorithmOID.ECDSA_WITH_SHA256,
-        }[signer_hash.name]
-        signer = tsp.SignerInfo(
-            version=1,
-            sid=tsp.IssuerAndSerialNumber(
-                issuer=asn1.decode_der(asn1.TLV, leaf.issuer.public_bytes()), serial_number=leaf.serial_number
-            ),
-            digest_algorithm=_digest_identifier(signer_hash),
-            signed_attrs=attrs,
-            signature_algorithm=tsp.AlgorithmIdentifier(algorithm=signature_oid),
-            signature=key.sign(asn1.encode_der(attrs), ec.ECDSA(signer_hash)),
-        )
-        signed = tsp.SignedData(
-            version=3,
-            digest_algorithms=asn1.SetOf([signer.digest_algorithm]),
-            encap_content_info=tsp.EncapsulatedContentInfo(content_type=tsp.TST_INFO, content=content),
+        digest_algorithm = DigestAlgorithm(signer_hash.name)
+        return _timestamp_token(
+            content,
             certificates=[leaf, self.intermediate[0], self.root[0]],
-            signer_infos=asn1.SetOf([signer]),
+            signed_attrs=attrs,
+            signature=key.sign(asn1.encode_der(attrs), ec.ECDSA(signer_hash)),
+            digest_algorithm=digest_algorithm,
+            signature_method=SignatureMethod[f"ECDSA_{digest_algorithm.name}"],
         )
-        return tsp.ContentInfo(content_type=tsp.SIGNED_DATA, content=signed)
 
     def test_trusted_timestamp(self):
         token = asn1.encode_der(self._token())
@@ -242,6 +192,12 @@ class TestTSPVerifier(unittest.TestCase):
         with self.assertRaises(InvalidInput):
             self.verifier.verify(asn1.encode_der(self._token()), message=b"abc")
 
+    def test_ca_store_cannot_be_combined_with_ca_files(self):
+        store = Store([self.root[0]])
+        for source in ({"ca_pem_file": str(self.ca_file)}, {"ca_path": str(self.ca_file.parent)}):
+            with self.subTest(source=source), self.assertRaises(InvalidInput):
+                TSPVerifier(ca_store=store, **source)
+
     def test_signing_certificate_hash(self):
         legacy = asn1.encode_der(self._token(legacy_cert_id=True))
         v2 = asn1.encode_der(self._token(cert_hash=hashes.SHA1()))
@@ -311,7 +267,6 @@ class TestTSPVerifier(unittest.TestCase):
 
     def test_signer_rejects_sha1_response(self):
         signer = TSPSigner()
-        signer._verifier = self.verifier
 
         def respond(url, *, headers, data):
             nonce = asn1.decode_der(tsp.TimeStampReq, data).nonce
@@ -321,7 +276,7 @@ class TestTSPVerifier(unittest.TestCase):
 
         for options in ({"signer_hash": hashes.SHA1()}, {"legacy_cert_id": True}):
             with self.subTest(options=options), self.assertRaisesRegex(InvalidTimeStampToken, "SHA1"):
-                signer.sign(b"abc", signing_settings=SigningSettings(transport=respond))
+                signer.sign(b"abc", signing_settings=SigningSettings(transport=respond, verifier=self.verifier))
 
     def test_restricted_algorithms(self):
         token = asn1.encode_der(self._token())
