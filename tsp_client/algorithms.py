@@ -8,7 +8,7 @@ from cryptography.x509 import ObjectIdentifier, SignatureAlgorithmOID
 
 class DigestAlgorithm(Enum):
     """
-    Digest algorithms supported by tsp-client. SHA-1 is for legacy verification only.
+    SHA-1 is supported for certificate identifiers and opt-in verification of legacy timestamps.
     """
 
     SHA1 = "sha1"

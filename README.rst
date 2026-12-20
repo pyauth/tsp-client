@@ -44,6 +44,160 @@ Both signing methods check that the timestamp covers the requested digest and us
 digest algorithm. To request a specific TSA policy, pass its dotted OID in ``SigningSettings.policy``.
 The signer rejects a timestamp issued under a different policy.
 
+Verifying archived timestamps
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+If a certificate in the TSA's chain has expired, you can check whether the chain was valid when the timestamp was issued.
+
+.. code-block:: python
+
+    from tsp_client import TSPVerifier
+
+    verified = TSPVerifier().verify(archived_token, message=message, verification_time="gen_time")
+
+Specifying a custom TSA
+~~~~~~~~~~~~~~~~~~~~~~~
+To provide a timestamped signature with non-repudiation verifiable via a chain of trust, TSP requires the use of a TSA
+(time-stamp authority) server when generating timestamp tokens. TSA servers can be thought of as digital notaries.
+By default, ``TSPVerifier`` verifies tokens offline using Mozilla's root certificates from
+`certifi <https://pypi.org/project/certifi/>`_.
+
+The default time-stamp authority (TSA) is `DigiCert
+<https://knowledge.digicert.com/general-information/rfc3161-compliant-time-stamp-authority-server>`_.
+To sign with GlobalSign, SSL.com or Certum, set ``SigningSettings.tsp_server`` to the provider's RFC 3161
+endpoint.
+
+.. code-block:: python
+
+    from tsp_client import SigningSettings, TSPSigner
+
+    settings = SigningSettings(tsp_server="http://timestamp.globalsign.com/tsa/r45standard")
+    signed = TSPSigner().sign(message, signing_settings=settings)
+
+The **CA/B trusted** column shows whether the timestamp signer's certificate chains to a root in ``certifi``.
+For a **No** entry, follow the footnote to prepare a PEM file for that provider.
+Pass the file to ``TSPVerifier`` and use the same verifier for signing and checking saved tokens.
+
+.. code-block:: python
+
+    from tsp_client import SigningSettings, TSPSigner, TSPVerifier
+
+    verifier = TSPVerifier(ca_pem_file="aped.pem")
+    settings = SigningSettings(tsp_server="https://timestamp.aped.gov.gr/qtss", verifier=verifier)
+    signed = TSPSigner().sign(message, signing_settings=settings)
+
+The signer rejects timestamps with a SHA-1 message imprint or a SHA-1 signature.
+
+Each endpoint accepted requests without credentials in our tests. Check the provider's terms before sending
+bulk requests. HTTP endpoints transmit digests and tokens unencrypted.
+
+The eIDAS column applies to the service at each URL. To confirm qualification, check the timestamp signer
+or its issuing CA against the `EU/EEA trusted lists <https://eidas.ec.europa.eu/efda/trust-services/browse/eidas/tls/>`_
+at the time of issuance. tsp-client verifies tokens against your trust store but does not check eIDAS
+qualification or certificate revocation.
+
+.. list-table:: Recommended timestamp authorities
+   :header-rows: 1
+
+   * - Provider
+     - RFC 3161 endpoint
+     - Supports HTTPS
+     - CA/B trusted
+     - eIDAS qualified
+     - Free use
+   * - DigiCert_ (default)
+     - ``http://timestamp.digicert.com``
+     - No
+     - Yes
+     - No
+     - No free quota or rate limit specified for standalone requests.
+   * - GlobalSign_
+     - ``http://timestamp.globalsign.com/tsa/r45standard``
+     - No
+     - Yes
+     - No
+     - Reasonable use is included for code signing subscribers. Excessive use may lead to
+       `fees or suspension <https://www.globalsign.com/en/repository/GlobalSign-Subscriber-Agreement.pdf#page=6>`_.
+   * - `GitHub <https://docs.github.com/en/actions/concepts/security/artifact-attestations>`__
+     - ``https://timestamp.githubapp.com/api/v1/timestamp``
+     - Yes
+     - No [#github-ca]_
+     - No
+     - Used for artifact attestations. No free quota specified for standalone requests.
+   * - Microsoft_
+     - ``https://timestamp.acs.microsoft.com``
+     - Yes
+     - No [#microsoft-ca]_
+     - No
+     - Recommended for Artifact Signing subscribers. No separate free TSA quota specified.
+   * - SSL.com_
+     - ``http://ts.ssl.com``
+     - No
+     - Yes
+     - No
+     - No free quota specified.
+   * - Certum_
+     - ``http://time.certum.pl``
+     - No
+     - Yes
+     - No
+     - No free quota specified.
+   * - BalTstamp_
+     - ``https://tsa2.baltstamp.lt``
+     - Yes
+     - No [#baltstamp-ca]_
+     - Yes
+     - Up to 100 requests per UTC calendar month over HTTP without registration. Limit of 5 requests
+       per second. BalTstamp documents HTTPS for registered users. Our HTTPS tests worked without credentials.
+   * - APED_
+     - ``https://timestamp.aped.gov.gr/qtss``
+     - Yes
+     - No [#aped-ca]_
+     - Yes
+     - No free quota specified. APED allows `standalone use`_ but defines subscribers as individuals
+       with qualified signing certificates.
+   * - BOSA_
+     - ``http://tsa.belgium.be/connect``
+     - No
+     - No [#bosa-ca]_
+     - Yes
+     - Free for noncommercial use, subject to volume limits.
+
+.. [#github-ca] GitHub omits the intermediate CA from its tokens. From the
+   `GitHub TSA chain <https://timestamp.githubapp.com/api/v1/timestamp/certchain>`_, save only the PEM block
+   for ``TSA intermediate``, issued by ``Internal Services Root``, as ``github-tsa.pem``.
+   Check it against `GitHub's trusted roots
+   <https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/verify-attestations-offline>`_
+   before trusting it directly with ``TSPVerifier(ca_pem_file="github-tsa.pem")``.
+
+.. [#microsoft-ca] Save the `Microsoft Identity Verification Root Certificate Authority 2020`_ certificate
+   as ``microsoft.crt``. Convert it to PEM with ``openssl x509 -inform DER -in microsoft.crt -out microsoft.pem``
+   and use ``TSPVerifier(ca_pem_file="microsoft.pem")``.
+
+.. [#baltstamp-ca] Download `Certificates 2026`_ from `BalTstamp's repository`_. In the extracted directory,
+   run ``cat tsa01.crt tsa02.crt > baltstamp.pem`` to trust both signing certificates. Update this file
+   when BalTstamp rotates its signing certificates.
+
+.. [#aped-ca] Download the `APED Qualified Timestamping Issuing CA`_ certificate as ``APEDTSA.crt``.
+   Run ``openssl x509 -inform DER -in APEDTSA.crt -out aped.pem``.
+
+.. [#bosa-ca] Download Belgium's `Timestamp CA`_ certificate as ``tsca202101.crt``.
+   Run ``openssl x509 -inform DER -in tsca202101.crt -out bosa.pem``.
+
+.. _Microsoft Identity Verification Root Certificate Authority 2020:
+   https://www.microsoft.com/pkiops/certs/microsoft%20identity%20verification%20root%20certificate%20authority%202020.crt
+.. _GlobalSign: https://support.globalsign.com/code-signing/code-signing/code-signing-windows-7-8-and-10
+.. _Microsoft: https://learn.microsoft.com/en-us/azure/artifact-signing/concept-certificate-management
+.. _SSL.com: https://www.ssl.com/how-to/using-your-code-signing-certificate/
+.. _Certum: https://files.certum.eu/documents/manual_en/proCertum-SmartSign-en.pdf#page=28
+.. _BalTstamp: https://baltstamp.lt/wp-content/uploads/BalTstamp_TSA_disclosure_statement_2026-03-03.pdf#page=1
+.. _APED: https://pki.aped.gov.gr/repository/downloads/CP-CPS_APED_en_v1.1.pdf#page=60
+.. _standalone use: https://pki.aped.gov.gr/repository/downloads/pdstsa-en-v1.1.pdf#page=3
+.. _BOSA: https://repository.eid.belgium.be/downloads/timestamp/en/timestamping.pdf
+.. _Certificates 2026: https://baltstamp.lt/wp-content/uploads/baltstamp-certs-202603.zip
+.. _BalTstamp's repository: https://baltstamp.lt/en/documentation/
+.. _APED Qualified Timestamping Issuing CA: https://pki.aped.gov.gr/ca/APEDTSA.crt
+.. _Timestamp CA: https://crt.eidpki.belgium.be/ts/tsca202101.crt
+
 Testing offline
 ~~~~~~~~~~~~~~~
 ``MockTSA`` creates a temporary CA and signs timestamps in memory. Each instance has its own trust store.
@@ -57,104 +211,10 @@ Testing offline
     token = TSPSigner().sign(b"abc", signing_settings=tsa.signing_settings)
     verified = tsa.verifier.verify(token, message=b"abc")
 
-Specifying a custom TSA
-~~~~~~~~~~~~~~~~~~~~~~~
-To provide a timestamped signature with non-repudiation verifiable via a chain of trust, TSP requires the use of a TSA
-(time-stamp authority) server when generating timestamp tokens. TSA servers can be thought of as digital notaries.
-Verification of tokens can be done offline using your system's certificate authority (CA) trust store.
-
-The default time-stamp authority (TSA) is `DigiCert
-<https://knowledge.digicert.com/general-information/rfc3161-compliant-time-stamp-authority-server>`_.
-To sign with GlobalSign, SSL.com or Certum, set ``SigningSettings.tsp_server`` to the provider's RFC 3161
-endpoint. These three work with the default ``certifi`` CA bundle.
-
-.. code-block:: python
-
-    from tsp_client import SigningSettings, TSPSigner
-
-    settings = SigningSettings(tsp_server="http://timestamp.globalsign.com/tsa/r45standard")
-    signed = TSPSigner().sign(message, signing_settings=settings)
-
-For GitHub and Microsoft, configure a ``TSPVerifier`` with the CA file described below and pass it to
-``SigningSettings`` as ``verifier``. You can use the same verifier to check saved tokens.
-
-.. code-block:: python
-
-    from tsp_client import SigningSettings, TSPSigner, TSPVerifier
-
-    verifier = TSPVerifier(ca_pem_file="microsoft.pem")
-    settings = SigningSettings(tsp_server="http://timestamp.acs.microsoft.com", verifier=verifier)
-    signed = TSPSigner().sign(message, signing_settings=settings)
-
-The signer rejects responses that rely on a legacy SHA-1 certificate identifier.
-
-Each endpoint accepted requests without credentials in our tests. Check the provider's terms before sending
-bulk requests. HTTP endpoints transmit digests and tokens unencrypted.
-
-.. list-table:: Recommended timestamp authorities
-   :header-rows: 1
-
-   * - Provider
-     - RFC 3161 endpoint
-     - Free use
-   * - DigiCert_ (default)
-     - ``http://timestamp.digicert.com``
-     - No free quota or rate limit specified for standalone requests.
-   * - GlobalSign_
-     - ``http://timestamp.globalsign.com/tsa/r45standard``
-     - Reasonable use is included for code signing subscribers. Excessive use may lead to
-       `fees or suspension <https://www.globalsign.com/en/repository/GlobalSign-Subscriber-Agreement.pdf#page=6>`_.
-   * - `GitHub <https://docs.github.com/en/actions/concepts/security/artifact-attestations>`__ [#github-ca]_
-     - ``https://timestamp.githubapp.com/api/v1/timestamp``
-     - Used for artifact attestations. No free quota specified for standalone requests.
-   * - Microsoft_ [#microsoft-ca]_
-     - ``http://timestamp.acs.microsoft.com``
-     - Recommended for Artifact Signing subscribers. No separate free TSA quota specified.
-   * - SSL.com_
-     - ``http://ts.ssl.com``
-     - No free quota specified.
-   * - Certum_
-     - ``http://time.certum.pl``
-     - No free quota specified.
-
-.. [#github-ca] GitHub omits the intermediate CA from its tokens. From the
-   `GitHub TSA chain <https://timestamp.githubapp.com/api/v1/timestamp/certchain>`_, save only the PEM block
-   for ``TSA intermediate``, issued by ``Internal Services Root``, as ``github-tsa.pem``.
-   Check it against `GitHub's trusted roots
-   <https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/verify-attestations-offline>`_
-   before trusting it directly with ``TSPVerifier(ca_pem_file="github-tsa.pem")``.
-
-.. [#microsoft-ca] Save the `Microsoft Identity Verification Root Certificate Authority 2020`_ certificate
-   as ``microsoft.crt``. Convert it to PEM with ``openssl x509 -inform DER -in microsoft.crt -out microsoft.pem``
-   and use ``TSPVerifier(ca_pem_file="microsoft.pem")``.
-
-.. _Microsoft Identity Verification Root Certificate Authority 2020:
-   https://www.microsoft.com/pkiops/certs/microsoft%20identity%20verification%20root%20certificate%20authority%202020.crt
-.. _GlobalSign: https://support.globalsign.com/code-signing/code-signing/code-signing-windows-7-8-and-10
-.. _Microsoft: https://learn.microsoft.com/en-us/azure/artifact-signing/concept-certificate-management
-.. _SSL.com: https://www.ssl.com/how-to/using-your-code-signing-certificate/
-.. _Certum: https://files.certum.eu/documents/manual_en/proCertum-SmartSign-en.pdf#page=28
-
-The European Union maintains a list of trusted TSAs as part of the `eIDAS dashboard
-<https://esignature.ec.europa.eu/efda/tl-browser/>`_, however this list only serves as a root of trust and does not link
-directly to the TSA endpoints of listed providers.
-
-Verifying archived timestamps
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-If a certificate in the TSA's chain has expired, you can check whether the chain was valid when the timestamp was issued.
-
-.. code-block:: python
-
-    from tsp_client import TSPVerifier
-
-    verified = TSPVerifier().verify(archived_token, message=message, verification_time="gen_time")
-
 Verifying legacy timestamps
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
-SHA-1 is not secure for use in digital signatures. tsp-client rejects SHA-1 based signatures and TSP certificates when signing.
-Verification excludes SHA-1 by default. To verify an old token, pass the algorithms
-you expect for that call. For example, a token with a SHA-256 message imprint, an RSA-SHA256 signature and a
-legacy SHA-1 signing certificate identifier can be verified with the following settings.
+By default, verification rejects SHA-1 message imprints and signatures. To verify an old token with a SHA-1
+message imprint and an RSA-SHA256 signature, allow the expected algorithms for that call.
 
 .. code-block:: python
 
@@ -166,9 +226,9 @@ legacy SHA-1 signing certificate identifier can be verified with the following s
     )
     verified = TSPVerifier().verify(legacy_token, message=message, expect_config=config)
 
-Each set replaces its default. The digest set covers the message imprint, the signed content and the signing
-certificate identifier. A SHA-1 signature also requires its signature method, such as ``SignatureMethod.RSA_SHA1``,
-in ``signature_methods``.
+Each set replaces its default. The digest set covers the message imprint and CMS digests. A SHA-1 signature
+also requires its signature method, such as ``SignatureMethod.RSA_SHA1``, in ``signature_methods``.
+SHA-1 signing certificate identifiers need no special configuration.
 
 Authors
 -------

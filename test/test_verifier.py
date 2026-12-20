@@ -264,20 +264,33 @@ class TestTSPVerifier(unittest.TestCase):
     def test_signing_certificate_hash(self):
         legacy = asn1.encode_der(self._token(legacy_cert_id=True))
         v2 = asn1.encode_der(self._token(cert_hash=hashes.SHA1()))
+        sha256_only = SignatureConfiguration(digest_algorithms=frozenset({DigestAlgorithm.SHA256}))
         for token, oid, cert_type in (
             (legacy, tsp.SIGNING_CERTIFICATE, tsp.SigningCertificate),
             (v2, tsp.SIGNING_CERTIFICATE_V2, tsp.SigningCertificateV2),
         ):
-            with self.assertRaises(InvalidTimeStampToken):
-                self.verifier.verify(token, message=b"abc")
-            result = self.verifier.verify(token, message=b"abc", expect_config=_SHA1_DIGEST_CONFIG)
+            result = self.verifier.verify(token, message=b"abc")
+            self.verifier.verify(token, message=b"abc", expect_config=sha256_only)
             cert_attr = next(attr for attr in result.signed_attrs.as_list() if attr.type == oid)
             cert_id = cert_attr.single_value().parse(cert_type).certs[0]
             self.assertEqual(cert_id.hash_algorithm_oid, DigestAlgorithm.SHA1.oid)
+        self.verifier.verify(asn1.encode_der(self._token(cert_hash=hashes.SHA384())), expect_config=sha256_only)
         self.verifier.require_ess_cert_id_v2 = True
         with self.assertRaises(InvalidTimeStampToken):
-            self.verifier.verify(legacy, message=b"abc", expect_config=_SHA1_DIGEST_CONFIG)
-        self.verifier.verify(asn1.encode_der(self._token(cert_hash=hashes.SHA384())), message=b"abc")
+            self.verifier.verify(legacy, message=b"abc")
+        self.verifier.verify(v2, message=b"abc")
+
+    def test_invalid_signing_certificate_hash(self):
+        for oid, error in (
+            (DigestAlgorithm.SHA1.oid, "Unable to locate signing certificate"),
+            (x509.ObjectIdentifier("1.2.3.4"), "Unsupported digest algorithm"),
+        ):
+            # A valid legacy identifier must not hide an invalid v2 identifier.
+            cert_id = tsp.ESSCertIDv2(hash_algorithm=tsp.AlgorithmIdentifier(algorithm=oid), cert_hash=bytes(20))
+            attr = _attribute(tsp.SIGNING_CERTIFICATE_V2, tsp.SigningCertificateV2(certs=[cert_id]))
+            token = self._token(legacy_cert_id=True, extra_attrs=[attr])
+            with self.subTest(oid=oid), self.assertRaisesRegex(InvalidTimeStampToken, error):
+                self.verifier.verify(asn1.encode_der(token), message=b"abc")
 
     def test_sha1_message_imprint(self):
         token = asn1.encode_der(self._token(imprint_hash=hashes.SHA1()))
@@ -328,18 +341,22 @@ class TestTSPVerifier(unittest.TestCase):
                 with self.assertRaises(InvalidTimeStampToken):
                     self.verifier.verify(data)
 
-    def test_signer_rejects_sha1_response(self):
+    def test_signer_allows_sha1_only_for_certificate_identifiers(self):
         signer = TSPSigner()
 
-        def respond(url, *, headers, data):
-            nonce = asn1.decode_der(tsp.TimeStampReq, data).nonce
-            token = self._token(nonce=nonce, imprint_hash=hashes.SHA512(), **options)
-            response = tsp.TimeStampResp(status=tsp.PKIStatusInfo(status=0), time_stamp_token=token)
-            return Mock(content=asn1.encode_der(response))
+        def sign(**options):
+            def respond(url, *, headers, data):
+                nonce = asn1.decode_der(tsp.TimeStampReq, data).nonce
+                token = self._token(nonce=nonce, imprint_hash=hashes.SHA512(), **options)
+                response = tsp.TimeStampResp(status=tsp.PKIStatusInfo(status=0), time_stamp_token=token)
+                return Mock(content=asn1.encode_der(response))
 
-        for options in ({"signer_hash": hashes.SHA1()}, {"legacy_cert_id": True}):
-            with self.subTest(options=options), self.assertRaisesRegex(InvalidTimeStampToken, "SHA1"):
-                signer.sign(b"abc", signing_settings=SigningSettings(transport=respond, verifier=self.verifier))
+            signer.sign(b"abc", signing_settings=SigningSettings(transport=respond, verifier=self.verifier))
+
+        sign(legacy_cert_id=True)
+        sign(cert_hash=hashes.SHA1())
+        with self.assertRaisesRegex(InvalidTimeStampToken, "SHA1"):
+            sign(signer_hash=hashes.SHA1())
 
     def test_restricted_algorithms(self):
         token = asn1.encode_der(self._token())

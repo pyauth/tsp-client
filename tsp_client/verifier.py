@@ -45,14 +45,21 @@ from .algorithms import _DEFAULT_DIGEST_ALGORITHMS, _DIGEST_ALGORITHMS_BY_OID, D
 from .exceptions import DigestMismatchError, InvalidInput, InvalidTimeStampToken, NonceMismatchError
 
 
+def _digest_algorithm_from_oid(oid: x509.ObjectIdentifier) -> DigestAlgorithm:
+    try:
+        return _DIGEST_ALGORITHMS_BY_OID[oid]
+    except KeyError as exc:
+        raise InvalidTimeStampToken(f"Unsupported digest algorithm: {oid.dotted_string}") from exc
+
+
 @dataclass(frozen=True)
 class SignatureConfiguration:
     """Algorithms accepted by TSPVerifier.verify.
 
-    The digest set applies to the message imprint, signed content and signing certificate ID.
+    The digest set applies to the message imprint and CMS digests. The signing
+    certificate identifier can use any supported hash, including SHA-1.
 
-    Verification excludes SHA-1 by default. This example allows a legacy ECDSA-SHA1
-    signature and accepts SHA-1 and SHA-256 digests.
+    This example allows a legacy ECDSA-SHA1 signature and accepts SHA-1 and SHA-256 digests.
 
     .. code-block:: python
 
@@ -72,10 +79,7 @@ class SignatureConfiguration:
 
     def _check_digest_algorithm(self, oid: x509.ObjectIdentifier) -> DigestAlgorithm:
         """Return the allowed digest algorithm or raise InvalidTimeStampToken."""
-        try:
-            algorithm = _DIGEST_ALGORITHMS_BY_OID[oid]
-        except KeyError as exc:
-            raise InvalidTimeStampToken(f"Unsupported digest algorithm: {oid.dotted_string}") from exc
+        algorithm = _digest_algorithm_from_oid(oid)
         if algorithm not in self.digest_algorithms:
             raise InvalidTimeStampToken(f"Digest algorithm {algorithm.name} forbidden by configuration")
         return algorithm
@@ -121,7 +125,7 @@ class VerifyResult:
     @property
     def digest_algorithm(self) -> DigestAlgorithm:
         """Digest algorithm of the timestamped message imprint."""
-        return _DIGEST_ALGORITHMS_BY_OID[self.tst_info.message_imprint.hash_algorithm.algorithm]
+        return _digest_algorithm_from_oid(self.tst_info.message_imprint.hash_algorithm.algorithm)
 
     @property
     def policy(self) -> str:
@@ -218,9 +222,8 @@ class TSPVerifier:
         cert_id: tsp.ESSCertID | tsp.ESSCertIDv2,
         *,
         certificates: list[x509.Certificate],
-        config: SignatureConfiguration,
     ) -> tuple[x509.Certificate, list[x509.Certificate]]:
-        algorithm = config._check_digest_algorithm(cert_id.hash_algorithm_oid).hash_algorithm
+        algorithm = _digest_algorithm_from_oid(cert_id.hash_algorithm_oid).hash_algorithm
         tsa_cert = None
         intermediates = []
         for cert in certificates:
@@ -347,9 +350,7 @@ class TSPVerifier:
         digest_algorithm = expect_config._check_digest_algorithm(signer.digest_algorithm.algorithm)
         expected_digest = digest_algorithm.implementation(content_info.content).digest()
         cert_id = self._verify_signed_attributes(signer.signed_attrs, expected_digest)
-        signing_cert, intermediates = self._find_signing_certificate(
-            cert_id, certificates=signed_data.certificates, config=expect_config
-        )
+        signing_cert, intermediates = self._find_signing_certificate(cert_id, certificates=signed_data.certificates)
         self._verify_signature(
             signing_cert=signing_cert, signer_info=signer, digest_algorithm=digest_algorithm, config=expect_config
         )
