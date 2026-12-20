@@ -85,8 +85,7 @@ Pass the file to ``TSPVerifier`` and use the same verifier for signing and check
     settings = SigningSettings(tsp_server="https://timestamp.aped.gov.gr/qtss", verifier=verifier)
     signed = TSPSigner().sign(message, signing_settings=settings)
 
-The signer accepts SHA-1 fingerprints in signing certificate identifiers. It rejects timestamps with
-a SHA-1 message imprint or a SHA-1 signature.
+The signer rejects timestamps with a SHA-1 message imprint or a SHA-1 signature.
 
 Each endpoint accepted requests without credentials in our tests. Check the provider's terms before sending
 bulk requests. HTTP endpoints transmit digests and tokens unencrypted.
