@@ -20,9 +20,6 @@ class SigningSettings:
     The default HTTP client uses ``connect_timeout`` and ``read_timeout`` in seconds.
     The read timeout limits inactivity between reads. Redirects and compressed responses
     are rejected. ``max_response_size`` limits the timestamp response in bytes.
-
-    A custom ``transport`` callback handles its own timeouts and buffering. Its returned
-    content is subject to the same size limit before decoding.
     """
 
     tsp_server: str = "http://timestamp.digicert.com"
@@ -74,7 +71,8 @@ class TSPSigner:
             hooks={"response": _reject_redirect},
         ) as response:
             response.raise_for_status()
-            if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+            # Microsoft's TSA labels uncompressed DER responses as binary.
+            if response.headers.get("Content-Encoding", "identity").lower() not in ("identity", "binary"):
                 raise TSPClientSigningError("Expected an uncompressed timestamp response")
             body = bytearray()
             for chunk in response.iter_content(chunk_size=min(8192, limit + 1)):

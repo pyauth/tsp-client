@@ -83,12 +83,17 @@ class TestTSPSigner(unittest.TestCase):
             self.assertEqual(kwargs["timeout"], (1.5, 2.5))
             self.assertEqual(request.headers["Accept-Encoding"], "identity")
             reply = self.tsa.post(request.url, headers=request.headers, data=request.body)
-            return _http_response(reply.content)
+            response = _http_response(reply.content)
+            if encoding is not None:
+                response.headers["Content-Encoding"] = encoding
+            return response
 
         send.side_effect = respond
         settings = SigningSettings(connect_timeout=1.5, read_timeout=2.5, verifier=self.tsa.verifier)
-        token = self.signer.sign(b"abc", signing_settings=settings)
-        self.tsa.verifier.verify(token, message=b"abc")
+        for encoding in (None, "identity", "binary", "Binary"):
+            with self.subTest(encoding=encoding):
+                token = self.signer.sign(b"abc", signing_settings=settings)
+                self.tsa.verifier.verify(token, message=b"abc")
 
     @patch.object(HTTPAdapter, "send")
     def test_http_response_size(self, send):
@@ -100,6 +105,7 @@ class TestTSPSigner(unittest.TestCase):
             self.signer.sign(b"abc", signing_settings=settings)
 
         response = send.return_value = _http_response(b"")
+        response.headers["Content-Encoding"] = "binary"
         response.raw.read = Mock(side_effect=[body, b"!", AssertionError("Read past limit")])
         with self.assertRaisesRegex(TSPClientSigningError, "exceeds"):
             self.signer.sign(b"abc", signing_settings=settings)
