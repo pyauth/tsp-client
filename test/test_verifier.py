@@ -115,18 +115,6 @@ class TestTSPVerifier(unittest.TestCase):
             self.assertIsNone(cert_id.hash_algorithm)
             self.assertEqual(cert_id.hash_algorithm_oid, DigestAlgorithm.SHA256.oid)
 
-    def test_verified_signer_and_chain(self):
-        tsa = _certificate("Test TSA", ca=False, issuer=self.intermediate, eku=ExtendedKeyUsageOID.TIME_STAMPING)
-        token = self._token(tsa=tsa, signer_hash=hashes.SHA384())
-        unrelated, _ = _certificate("Unrelated CA", ca=True)
-        # Only the local store supplies the trust anchor. The token includes an unrelated certificate.
-        token.content.certificates = [unrelated, self.intermediate[0], tsa[0]]
-        result = self.verifier.verify(asn1.encode_der(token), message=b"abc")
-        self.assertEqual(result.signing_certificate, tsa[0])
-        self.assertEqual(result.certificate_chain, (tsa[0], self.intermediate[0], self.root[0]))
-        self.assertEqual(result.signature_method, SignatureMethod.ECDSA_SHA384)
-        self.assertEqual(result.digest_algorithm, DigestAlgorithm.SHA256)
-
     def test_tsa_certificate_validity_at_issuance(self):
         tsa = _certificate("Test TSA", ca=False, issuer=self.intermediate, eku=ExtendedKeyUsageOID.TIME_STAMPING)
         start, end = tsa[0].not_valid_before_utc, tsa[0].not_valid_after_utc
@@ -170,7 +158,8 @@ class TestTSPVerifier(unittest.TestCase):
         with self.assertRaisesRegex(InvalidTimeStampToken, "certificate chain"):
             self.verifier.verify(token, message=b"abc")
         self.verifier.verify(token, message=b"abc", verification_time=issued)
-        self.verifier.verify(token, message=b"abc", verification_time="gen_time")
+        result = self.verifier.verify(token, message=b"abc", verification_time="gen_time")
+        self.assertEqual(result.certificate_chain[1], self.intermediate[0])
 
         after_expiry = self._token(gen_time=issued + timedelta(hours=2))
         with self.assertRaisesRegex(InvalidTimeStampToken, "certificate chain"):
@@ -272,6 +261,18 @@ class TestTSPVerifier(unittest.TestCase):
         for source in ({"ca_pem_file": str(self.ca_file)}, {"ca_path": str(self.ca_file.parent)}):
             with self.subTest(source=source), self.assertRaises(InvalidInput):
                 TSPVerifier(ca_store=store, **source)
+
+    def test_verified_signer_and_chain(self):
+        tsa = _certificate("Test TSA", ca=False, issuer=self.intermediate, eku=ExtendedKeyUsageOID.TIME_STAMPING)
+        token = self._token(tsa=tsa, signer_hash=hashes.SHA384())
+        unrelated, _ = _certificate("Unrelated CA", ca=True)
+        # Only the local store supplies the trust anchor. The token includes an unrelated certificate.
+        token.content.certificates = [unrelated, self.intermediate[0], tsa[0]]
+        result = self.verifier.verify(asn1.encode_der(token), message=b"abc")
+        self.assertEqual(result.signing_certificate, tsa[0])
+        self.assertEqual(result.certificate_chain, (tsa[0], self.intermediate[0], self.root[0]))
+        self.assertEqual(result.signature_method, SignatureMethod.ECDSA_SHA384)
+        self.assertEqual(result.digest_algorithm, DigestAlgorithm.SHA256)
 
     def test_signing_certificate_hash(self):
         legacy = asn1.encode_der(self._token(legacy_cert_id=True))
