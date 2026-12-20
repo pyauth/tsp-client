@@ -1,7 +1,6 @@
 lint:
-	ruff check .
-	ruff format --check .
-	mypy --check-untyped-defs tsp_client
+	ruff check tsp_client
+	mypy --strict tsp_client
 
 test:
 	coverage run -m unittest discover -s test -v

@@ -30,15 +30,15 @@ is acceptable for the application.
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal
 
 import certifi
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat import asn1
 from cryptography.hazmat.primitives.asymmetric import dsa, ec, padding, rsa
-from cryptography.x509.oid import PublicKeyAlgorithmOID
-from cryptography.x509.verification import Criticality, ExtensionPolicy, PolicyBuilder, Store, VerificationError
+from cryptography.x509.oid import ExtendedKeyUsageOID, PublicKeyAlgorithmOID
+from cryptography.x509.verification import Criticality, ExtensionPolicy, Policy, PolicyBuilder, Store, VerificationError
 
 from . import asn1 as tsp
 from .algorithms import _DEFAULT_DIGEST_ALGORITHMS, _DIGEST_ALGORITHMS_BY_OID, DigestAlgorithm, SignatureMethod
@@ -94,18 +94,21 @@ class SignatureConfiguration:
             raise InvalidTimeStampToken(f"Signature method {method.name} forbidden by configuration")
 
 
-def _validate_tsa_extended_key_usage(policy, cert, usage: x509.ExtendedKeyUsage) -> None:
-    if list(usage) != [x509.ExtendedKeyUsageOID.TIME_STAMPING]:
+_DEFAULT_SIGNATURE_CONFIG = SignatureConfiguration()
+
+
+def _validate_tsa_extended_key_usage(policy: Policy, cert: x509.Certificate, usage: x509.ExtendedKeyUsage) -> None:
+    if list(usage) != [ExtendedKeyUsageOID.TIME_STAMPING]:
         raise ValueError("TSA certificate must be dedicated to timestamping")
 
 
-def _validate_tsa_key_usage(policy, cert, usage: x509.KeyUsage | None) -> None:
+def _validate_tsa_key_usage(policy: Policy, cert: x509.Certificate, usage: x509.KeyUsage | None) -> None:
     if usage is not None and not (usage.digital_signature or usage.content_commitment):
         raise ValueError("TSA certificate key usage does not permit signing")
 
 
-def _validate_ca_usage(policy, cert, usage: x509.ExtendedKeyUsage | None) -> None:
-    allowed = {x509.ExtendedKeyUsageOID.TIME_STAMPING, x509.ExtendedKeyUsageOID.ANY_EXTENDED_KEY_USAGE}
+def _validate_ca_usage(policy: Policy, cert: x509.Certificate, usage: x509.ExtendedKeyUsage | None) -> None:
+    allowed = {ExtendedKeyUsageOID.TIME_STAMPING, ExtendedKeyUsageOID.ANY_EXTENDED_KEY_USAGE}
     if usage is not None and allowed.isdisjoint(usage):
         raise ValueError("Issuing CA does not permit timestamping")
 
@@ -149,7 +152,7 @@ class TSPVerifier:
     require_ess_cert_id_v2 = False
 
     def __init__(
-        self, ca_pem_file: Optional[str] = None, ca_path: Optional[str] = None, *, ca_store: Store | None = None
+        self, ca_pem_file: str | None = None, ca_path: str | None = None, *, ca_store: Store | None = None
     ) -> None:
         if ca_store is not None and (ca_pem_file is not None or ca_path is not None):
             raise InvalidInput("Cannot combine ca_store with ca_pem_file or ca_path")
@@ -161,10 +164,10 @@ class TSPVerifier:
         self,
         message_imprint: tsp.MessageImprint,
         *,
-        expect_message,
-        expect_message_digest,
+        expect_message: bytes | None,
+        expect_message_digest: bytes | None,
         config: SignatureConfiguration,
-    ):
+    ) -> None:
         hash_alg = config._check_digest_algorithm(message_imprint.hash_algorithm.algorithm)
         digest = message_imprint.hashed_message
         if len(digest) != hash_alg.hash_algorithm.digest_size:
@@ -313,11 +316,11 @@ class TSPVerifier:
         self,
         time_stamp_token: bytes,
         *,
-        message: Optional[bytes] = None,
-        message_digest: Optional[bytes] = None,
-        nonce: Optional[int] = None,
+        message: bytes | None = None,
+        message_digest: bytes | None = None,
+        nonce: int | None = None,
         verification_time: datetime | Literal["gen_time"] | None = None,
-        expect_config: SignatureConfiguration = SignatureConfiguration(),
+        expect_config: SignatureConfiguration = _DEFAULT_SIGNATURE_CONFIG,
     ) -> VerifyResult:
         """Verify a timestamp offline using the token's certificates and local trust store.
 

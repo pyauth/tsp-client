@@ -1,7 +1,8 @@
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Optional
+from typing import ClassVar
 
 import requests
 from cryptography import x509
@@ -28,8 +29,8 @@ class SigningSettings:
 
     tsp_server: str = "http://timestamp.digicert.com"
     digest_algorithm: DigestAlgorithm = DigestAlgorithm.SHA512
-    transport: Callable = requests.post
-    policy: Optional[str] = None
+    transport: Callable[..., requests.Response] = requests.post
+    policy: str | None = None
     verifier: TSPVerifier | None = None
     connect_timeout: float = 5.0
     read_timeout: float = 30.0
@@ -43,7 +44,10 @@ class SigningSettings:
             raise InvalidInput("max_response_size must be a positive number of bytes")
 
 
-def _reject_redirect(response: requests.Response, **kwargs) -> None:
+_DEFAULT_SIGNING_SETTINGS = SigningSettings()
+
+
+def _reject_redirect(response: requests.Response, **kwargs: object) -> None:
     # Requests reads redirect bodies to prepare the next request even with allow_redirects=False.
     if response.is_redirect:
         response.close()
@@ -51,7 +55,10 @@ def _reject_redirect(response: requests.Response, **kwargs) -> None:
 
 
 class TSPSigner:
-    headers = {"Content-Type": "application/timestamp-query", "Accept": "application/timestamp-reply"}
+    headers: ClassVar[dict[str, str]] = {
+        "Content-Type": "application/timestamp-query",
+        "Accept": "application/timestamp-reply",
+    }
     max_clock_drift = timedelta(minutes=1)
 
     def _request_timestamp(self, request: tsp.TimeStampReq, settings: SigningSettings) -> bytes:
@@ -85,7 +92,7 @@ class TSPSigner:
                 body.extend(chunk)
             return bytes(body)
 
-    def _check_clock_drift(self, verify_result: VerifyResult):
+    def _check_clock_drift(self, verify_result: VerifyResult) -> None:
         now = datetime.now(tz=timezone.utc)
         gen_time = verify_result.gen_time
         if gen_time < now - self.max_clock_drift:
@@ -94,18 +101,24 @@ class TSPSigner:
             raise TSPClientSigningError("Timestamp returned by server is too far in the future")
 
     def sign(
-        self, message=None, *, message_digest=None, signing_settings: SigningSettings = SigningSettings()
+        self,
+        message: bytes | None = None,
+        *,
+        message_digest: bytes | None = None,
+        signing_settings: SigningSettings = _DEFAULT_SIGNING_SETTINGS,
     ) -> bytes:
         """Return the verified timestamp token as DER bytes."""
         token, _ = self.sign_with_result(message, message_digest=message_digest, signing_settings=signing_settings)
         return token
 
     def sign_with_result(
-        self, message=None, *, message_digest=None, signing_settings: SigningSettings = SigningSettings()
+        self,
+        message: bytes | None = None,
+        *,
+        message_digest: bytes | None = None,
+        signing_settings: SigningSettings = _DEFAULT_SIGNING_SETTINGS,
     ) -> tuple[bytes, VerifyResult]:
         """Return the DER timestamp token and its verification result from the same request."""
-        if message is None and message_digest is None:
-            raise InvalidInput("Expected at least one of message or message_digest to be set")
         if message is not None and message_digest is not None:
             raise InvalidInput("Expected only one of message and message_digest to be set")
         digest_algorithm = signing_settings.digest_algorithm
@@ -117,6 +130,8 @@ class TSPSigner:
         if message is not None:
             hasher.update(message)
             message_digest = hasher.digest()
+        elif message_digest is None:
+            raise InvalidInput("Expected at least one of message or message_digest to be set")
         elif len(message_digest) != hasher.digest_size:
             raise InvalidInput(f"Expected a {hasher.digest_size}-byte digest for {digest_algorithm.name}")
 

@@ -7,6 +7,7 @@ from cryptography import x509
 from cryptography.hazmat import asn1
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import ExtendedKeyUsageOID
 from cryptography.x509.verification import Store
 from requests import Response
 
@@ -32,6 +33,9 @@ def _key_usage(
     )
 
 
+_DEFAULT_LEAF_KEY_USAGE = _key_usage(digital_signature=True)
+
+
 def _certificate(
     name: str,
     *,
@@ -39,7 +43,7 @@ def _certificate(
     issuer: tuple[x509.Certificate, ec.EllipticCurvePrivateKey] | None = None,
     eku: x509.ObjectIdentifier | x509.ExtendedKeyUsage | None = None,
     eku_critical: bool = True,
-    leaf_key_usage: x509.KeyUsage | None = _key_usage(digital_signature=True),
+    leaf_key_usage: x509.KeyUsage | None = _DEFAULT_LEAF_KEY_USAGE,
     not_valid_after: datetime | None = None,
 ) -> tuple[x509.Certificate, ec.EllipticCurvePrivateKey]:
     key = ec.generate_private_key(ec.SECP256R1())
@@ -68,7 +72,7 @@ def _certificate(
     return builder.sign(issuer_key, hashes.SHA256()), key
 
 
-def _attribute(oid: x509.ObjectIdentifier, *values) -> tsp.Attribute:
+def _attribute(oid: x509.ObjectIdentifier, *values: object) -> tsp.Attribute:
     encoded = [asn1.decode_der(asn1.TLV, asn1.encode_der(value)) for value in values]
     return tsp.Attribute(type=oid, values=asn1.SetOf(encoded))
 
@@ -111,9 +115,7 @@ class MockTSA:
 
     def __init__(self) -> None:
         root = _certificate("Test root", ca=True)
-        self._cert, self._key = _certificate(
-            "Test TSA", ca=False, issuer=root, eku=x509.ExtendedKeyUsageOID.TIME_STAMPING
-        )
+        self._cert, self._key = _certificate("Test TSA", ca=False, issuer=root, eku=ExtendedKeyUsageOID.TIME_STAMPING)
         self.verifier = TSPVerifier(ca_store=Store([root[0]]))
         self.signing_settings = SigningSettings(
             tsp_server="https://tsa.invalid", transport=self.post, verifier=self.verifier
