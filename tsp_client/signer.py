@@ -22,7 +22,7 @@ class SigningSettings:
     are rejected. ``max_response_size`` limits the timestamp response in bytes.
     """
 
-    tsp_server: str = "http://timestamp.digicert.com"
+    tsp_server: str = "https://timestamp.sigstore.dev/api/v1/timestamp"
     digest_algorithm: DigestAlgorithm = DigestAlgorithm.SHA512
     transport: Callable = requests.post
     policy: Optional[str] = None

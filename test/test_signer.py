@@ -79,6 +79,7 @@ class TestTSPSigner(unittest.TestCase):
     @patch.object(HTTPAdapter, "send")
     def test_http_request(self, send):
         def respond(request, **kwargs):
+            self.assertEqual(request.url, "https://timestamp.sigstore.dev/api/v1/timestamp")
             self.assertTrue(kwargs["stream"])
             self.assertEqual(kwargs["timeout"], (1.5, 2.5))
             self.assertEqual(request.headers["Accept-Encoding"], "identity")
