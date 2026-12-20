@@ -58,9 +58,8 @@ endpoint. These three work with the default ``certifi`` CA bundle.
     settings = SigningSettings(tsp_server="http://timestamp.globalsign.com/tsa/r45standard")
     signed = TSPSigner().sign(message, signing_settings=settings)
 
-For GitHub and Microsoft, use ``TSPVerifier`` with the CA files described below. These providers support
-verification only in tsp-client because ``TSPSigner`` always uses the default CA bundle. The signer rejects
-responses that rely on a legacy SHA-1 certificate identifier.
+For GitHub and Microsoft, use ``TSPVerifier`` with the CA files described below.
+The signer rejects responses that rely on a legacy SHA-1 certificate identifier.
 
 Each endpoint accepted requests without credentials in our tests. Check the provider's terms before sending
 bulk requests. HTTP endpoints transmit digests and tokens unencrypted.
