@@ -219,6 +219,7 @@ class TSPVerifier:
         *,
         certificates: list[x509.Certificate],
         config: SignatureConfiguration,
+        verification_time: datetime | None,
     ) -> x509.Certificate:
         algorithm = config._check_digest_algorithm(cert_id.hash_algorithm_oid).hash_algorithm
         tsa_cert = None
@@ -244,6 +245,8 @@ class TSPVerifier:
                 ),
             )
         )
+        if verification_time is not None:
+            builder = builder.time(verification_time)
         try:
             return builder.build_client_verifier().verify(tsa_cert, intermediates).chain[0]
         except VerificationError as exc:
@@ -290,16 +293,25 @@ class TSPVerifier:
         message: Optional[bytes] = None,
         message_digest: Optional[bytes] = None,
         nonce: Optional[int] = None,
+        verification_time: datetime | None = None,
         expect_config: SignatureConfiguration = SignatureConfiguration(),
     ) -> VerifyResult:
         """Verify a timestamp offline using the token's certificates and local trust store.
 
-        The certificate chain must be valid at the current time. The TSA certificate must
-        also have been valid at the signed generation time. This method does not check
-        revocation or perform historical chain validation.
+        By default the certificate chain is checked at the current time. For an archived
+        timestamp, pass a timezone-aware ``verification_time`` established independently
+        of the token. The chain must be valid at that time and the timestamp must have
+        been issued by then.
+
+        The TSA certificate must also have been valid at the signed generation time.
+        Supply the trust anchors appropriate for the chosen time. Revocation is not checked.
         """
         if message is not None and message_digest is not None:
             raise InvalidInput("Expected only one of message and message_digest to be set")
+        if verification_time is not None and (
+            not isinstance(verification_time, datetime) or verification_time.utcoffset() is None
+        ):
+            raise InvalidInput("verification_time must be a timezone-aware datetime")
         try:
             token = asn1.decode_der(tsp.ContentInfo, time_stamp_token)
             signed_data = token.content
@@ -325,11 +337,14 @@ class TSPVerifier:
         expected_digest = digest_algorithm.implementation(content_info.content).digest()
         cert_id = self._verify_signed_attributes(signer.signed_attrs, expected_digest)
         signing_cert = self._verify_signing_certificate(
-            cert_id, certificates=signed_data.certificates, config=expect_config
+            cert_id, certificates=signed_data.certificates, config=expect_config, verification_time=verification_time
         )
         self._verify_signature(
             signing_cert=signing_cert, signer_info=signer, digest_algorithm=digest_algorithm, config=expect_config
         )
-        if not signing_cert.not_valid_before_utc <= info.gen_time.as_datetime() <= signing_cert.not_valid_after_utc:
+        gen_time = info.gen_time.as_datetime()
+        if not signing_cert.not_valid_before_utc <= gen_time <= signing_cert.not_valid_after_utc:
             raise InvalidTimeStampToken("Timestamp generation time is outside the TSA certificate validity period")
+        if verification_time is not None and gen_time > verification_time:
+            raise InvalidTimeStampToken("Timestamp was issued after the verification time")
         return VerifyResult(tst_info=info, signed_attrs=signer.signed_attrs)

@@ -128,6 +128,42 @@ class TestTSPVerifier(unittest.TestCase):
                 with self.assertRaisesRegex(InvalidTimeStampToken, "validity period"):
                     self.verifier.verify(token, message=b"abc")
 
+    def test_archived_timestamp(self):
+        issued = datetime.now(timezone.utc) - timedelta(hours=6)
+        expires = issued + timedelta(hours=2)
+        token = asn1.encode_der(self._token(gen_time=issued, not_valid_after=expires))
+        later = (issued + timedelta(hours=1)).astimezone(timezone(timedelta(hours=4)))
+        for instant in (issued, later):
+            with self.subTest(instant=instant):
+                result = self.verifier.verify(token, message=b"abc", verification_time=instant)
+                self.assertEqual(result.gen_time, issued)
+
+        with self.assertRaisesRegex(InvalidTimeStampToken, "certificate chain"):
+            self.verifier.verify(token, message=b"abc")
+        with self.assertRaisesRegex(InvalidTimeStampToken, "certificate chain"):
+            self.verifier.verify(token, message=b"abc", verification_time=expires + timedelta(seconds=1))
+        with self.assertRaisesRegex(InvalidTimeStampToken, "after the verification time"):
+            self.verifier.verify(token, message=b"abc", verification_time=issued - timedelta(microseconds=1))
+
+    def test_archived_timestamp_with_expired_intermediate(self):
+        issued = datetime.now(timezone.utc) - timedelta(hours=6)
+        self.intermediate = _certificate(
+            "Test CA",
+            ca=True,
+            issuer=self.root,
+            eku=ExtendedKeyUsageOID.TIME_STAMPING,
+            not_valid_after=issued + timedelta(hours=1),
+        )
+        token = asn1.encode_der(self._token(gen_time=issued))
+        with self.assertRaisesRegex(InvalidTimeStampToken, "certificate chain"):
+            self.verifier.verify(token, message=b"abc")
+        self.verifier.verify(token, message=b"abc", verification_time=issued)
+
+    def test_verification_time_requires_timezone(self):
+        token = asn1.encode_der(self._token())
+        with self.assertRaises(InvalidInput):
+            self.verifier.verify(token, message=b"abc", verification_time=datetime(2025, 1, 1))
+
     def test_signed_attribute_values(self):
         now = datetime.now(timezone.utc).replace(microsecond=0)
         unknown = x509.ObjectIdentifier("1.2.3.4")
