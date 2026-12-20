@@ -31,12 +31,14 @@ Synopsis
     import hashlib
 
     digest = hashlib.sha512(message).digest()
-    
-    signer.sign(message_digest=digest)
+    signed = signer.sign(message_digest=digest)
     verified = TSPVerifier().verify(signed, message_digest=digest)
 
-    print(verified.tst_info)  # Parsed TSTInfo (CMS SignedData) structure
-    print(verified.signed_attrs)  # Parsed CMS SignedAttributes structure
+    # VerifyResult exposes the decoded ASN.1 objects.
+    print(verified.tst_info.serial_number)
+    print(verified.tst_info.gen_time.as_datetime())
+    for attribute in verified.signed_attrs.as_list():
+        print(attribute.type.dotted_string)
 
 Specifying a custom TSA
 ~~~~~~~~~~~~~~~~~~~~~~~

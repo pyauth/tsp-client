@@ -1,7 +1,8 @@
 import hashlib
 from enum import Enum
-from typing import Callable
+from typing import Callable, NamedTuple
 
+from cryptography.hazmat.primitives import hashes
 from cryptography.x509 import ObjectIdentifier, SignatureAlgorithmOID
 
 
@@ -22,7 +23,11 @@ class DigestAlgorithm(Enum):
 
     @property
     def oid(self) -> ObjectIdentifier:
-        return _DIGEST_OIDS[self]
+        return _DIGESTS[self].oid
+
+    @property
+    def hash_algorithm(self) -> hashes.HashAlgorithm:
+        return _DIGESTS[self].hash_algorithm
 
     @property
     def implementation(self) -> Callable:
@@ -32,32 +37,26 @@ class DigestAlgorithm(Enum):
         return digest_algorithm_implementations[self]
 
 
+class _Digest(NamedTuple):
+    oid: ObjectIdentifier
+    implementation: Callable
+    hash_algorithm: hashes.HashAlgorithm
+
+
+_DIGESTS = {
+    DigestAlgorithm.SHA1: _Digest(ObjectIdentifier("1.3.14.3.2.26"), hashlib.sha1, hashes.SHA1()),
+    DigestAlgorithm.SHA224: _Digest(ObjectIdentifier("2.16.840.1.101.3.4.2.4"), hashlib.sha224, hashes.SHA224()),
+    DigestAlgorithm.SHA256: _Digest(ObjectIdentifier("2.16.840.1.101.3.4.2.1"), hashlib.sha256, hashes.SHA256()),
+    DigestAlgorithm.SHA384: _Digest(ObjectIdentifier("2.16.840.1.101.3.4.2.2"), hashlib.sha384, hashes.SHA384()),
+    DigestAlgorithm.SHA512: _Digest(ObjectIdentifier("2.16.840.1.101.3.4.2.3"), hashlib.sha512, hashes.SHA512()),
+    DigestAlgorithm.SHA3_224: _Digest(ObjectIdentifier("2.16.840.1.101.3.4.2.7"), hashlib.sha3_224, hashes.SHA3_224()),
+    DigestAlgorithm.SHA3_256: _Digest(ObjectIdentifier("2.16.840.1.101.3.4.2.8"), hashlib.sha3_256, hashes.SHA3_256()),
+    DigestAlgorithm.SHA3_384: _Digest(ObjectIdentifier("2.16.840.1.101.3.4.2.9"), hashlib.sha3_384, hashes.SHA3_384()),
+    DigestAlgorithm.SHA3_512: _Digest(ObjectIdentifier("2.16.840.1.101.3.4.2.10"), hashlib.sha3_512, hashes.SHA3_512()),
+}
 _DEFAULT_DIGEST_ALGORITHMS = frozenset(DigestAlgorithm).difference({DigestAlgorithm.SHA1})
-_DIGEST_OIDS = {
-    DigestAlgorithm.SHA1: ObjectIdentifier("1.3.14.3.2.26"),
-    DigestAlgorithm.SHA224: ObjectIdentifier("2.16.840.1.101.3.4.2.4"),
-    DigestAlgorithm.SHA256: ObjectIdentifier("2.16.840.1.101.3.4.2.1"),
-    DigestAlgorithm.SHA384: ObjectIdentifier("2.16.840.1.101.3.4.2.2"),
-    DigestAlgorithm.SHA512: ObjectIdentifier("2.16.840.1.101.3.4.2.3"),
-    DigestAlgorithm.SHA3_224: ObjectIdentifier("2.16.840.1.101.3.4.2.7"),
-    DigestAlgorithm.SHA3_256: ObjectIdentifier("2.16.840.1.101.3.4.2.8"),
-    DigestAlgorithm.SHA3_384: ObjectIdentifier("2.16.840.1.101.3.4.2.9"),
-    DigestAlgorithm.SHA3_512: ObjectIdentifier("2.16.840.1.101.3.4.2.10"),
-}
-_DIGEST_ALGORITHMS_BY_OID = {oid: algorithm for algorithm, oid in _DIGEST_OIDS.items()}
-
-
-digest_algorithm_implementations: dict[DigestAlgorithm, Callable] = {
-    DigestAlgorithm.SHA1: hashlib.sha1,
-    DigestAlgorithm.SHA224: hashlib.sha224,
-    DigestAlgorithm.SHA256: hashlib.sha256,
-    DigestAlgorithm.SHA384: hashlib.sha384,
-    DigestAlgorithm.SHA512: hashlib.sha512,
-    DigestAlgorithm.SHA3_224: hashlib.sha3_224,
-    DigestAlgorithm.SHA3_256: hashlib.sha3_256,
-    DigestAlgorithm.SHA3_384: hashlib.sha3_384,
-    DigestAlgorithm.SHA3_512: hashlib.sha3_512,
-}
+_DIGEST_ALGORITHMS_BY_OID = {spec.oid: algorithm for algorithm, spec in _DIGESTS.items()}
+digest_algorithm_implementations = {algorithm: spec.implementation for algorithm, spec in _DIGESTS.items()}
 
 
 class SignatureMethod(Enum):

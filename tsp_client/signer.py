@@ -6,7 +6,7 @@ from typing import Callable, Optional
 import requests
 from cryptography.hazmat import asn1
 
-from . import _asn1 as tsp
+from . import asn1 as tsp
 from .algorithms import _DEFAULT_DIGEST_ALGORITHMS, DigestAlgorithm
 from .exceptions import InvalidInput, TSPClientSigningError
 from .verifier import TSPVerifier, VerifyResult
@@ -29,9 +29,10 @@ class TSPSigner:
 
     def _check_clock_drift(self, verify_result: VerifyResult):
         now = datetime.now(tz=timezone.utc)
-        if verify_result.tst_info["gen_time"] < now - self.max_clock_drift:
+        gen_time = verify_result.tst_info.gen_time.as_datetime()
+        if gen_time < now - self.max_clock_drift:
             raise TSPClientSigningError("Timestamp returned by server is too far in the past")
-        if verify_result.tst_info["gen_time"] > now + self.max_clock_drift:
+        if gen_time > now + self.max_clock_drift:
             raise TSPClientSigningError("Timestamp returned by server is too far in the future")
 
     def sign(

@@ -14,6 +14,7 @@ from tsp_client import (
     TSPSigner,
     TSPVerifier,
 )
+from tsp_client import asn1 as tsp
 
 
 class TestTSPClient(unittest.TestCase):
@@ -38,8 +39,8 @@ class TestTSPClient(unittest.TestCase):
         post.assert_not_called()
 
     def check_results(self, verified, signed, message, digest):
-        self.assertTrue(verified.tst_info)
-        self.assertTrue(verified.signed_attrs)
+        self.assertEqual(verified.tst_info.message_imprint.hashed_message, digest)
+        self.assertIn(tsp.MESSAGE_DIGEST, {attr.type for attr in verified.signed_attrs.as_list()})
 
         with self.assertRaises(DigestMismatchError):
             self.verifier.verify(signed, message=message + b"def")

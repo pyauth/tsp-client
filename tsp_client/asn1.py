@@ -6,6 +6,8 @@ from cryptography import x509
 from cryptography.hazmat import asn1
 from cryptography.x509 import ObjectIdentifier
 
+from .algorithms import DigestAlgorithm
+
 SIGNED_DATA = ObjectIdentifier("1.2.840.113549.1.7.2")
 TST_INFO = ObjectIdentifier("1.2.840.113549.1.9.16.1.4")
 CONTENT_TYPE = ObjectIdentifier("1.2.840.113549.1.9.3")
@@ -74,12 +76,20 @@ class ESSCertID:
     cert_hash: bytes
     issuer_serial: IssuerSerial | None = None
 
+    @property
+    def hash_algorithm_oid(self) -> ObjectIdentifier:
+        return DigestAlgorithm.SHA1.oid
+
 
 @asn1.sequence
 class ESSCertIDv2:
     hash_algorithm: AlgorithmIdentifier | None = None
     cert_hash: bytes
     issuer_serial: IssuerSerial | None = None
+
+    @property
+    def hash_algorithm_oid(self) -> ObjectIdentifier:
+        return self.hash_algorithm.algorithm if self.hash_algorithm else DigestAlgorithm.SHA256.oid
 
 
 @asn1.sequence
@@ -99,11 +109,16 @@ class Attribute:
     type: ObjectIdentifier
     values: asn1.SetOf[asn1.TLV]
 
+    def single_value(self) -> asn1.TLV:
+        """Return the sole value or raise ValueError if the attribute has zero or multiple values."""
+        (value,) = self.values.as_list()
+        return value
+
 
 @asn1.sequence
 class SigningTimeAttribute:
     type: ObjectIdentifier
-    values: asn1.SetOf[asn1.UTCTime | asn1.GeneralizedTime]
+    values: Annotated[asn1.SetOf[asn1.UTCTime | asn1.GeneralizedTime], asn1.Size(1, 1)]
 
 
 @asn1.sequence
@@ -137,7 +152,7 @@ class SignedData:
     # Preserve the order supplied by the TSA in this implicitly tagged collection.
     certificates: Annotated[list[x509.Certificate], asn1.Implicit(0)]
     crls: Annotated[asn1.SetOf[asn1.TLV] | None, asn1.Implicit(1)] = None
-    signer_infos: asn1.SetOf[SignerInfo]
+    signer_infos: Annotated[asn1.SetOf[SignerInfo], asn1.Size(1, 1)]
 
 
 @asn1.sequence

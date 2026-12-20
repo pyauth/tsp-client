@@ -24,7 +24,7 @@ from tsp_client import (
     TSPSigner,
     TSPVerifier,
 )
-from tsp_client import _asn1 as tsp
+from tsp_client import asn1 as tsp
 from tsp_client.exceptions import TSPClientSigningError
 
 _SHA1_DIGEST_CONFIG = SignatureConfiguration(
@@ -32,9 +32,9 @@ _SHA1_DIGEST_CONFIG = SignatureConfiguration(
 )
 
 
-def _attribute(oid, value):
-    encoded = asn1.decode_der(asn1.TLV, asn1.encode_der(value))
-    return tsp.Attribute(type=oid, values=asn1.SetOf([encoded]))
+def _attribute(oid, *values):
+    encoded = [asn1.decode_der(asn1.TLV, asn1.encode_der(value)) for value in values]
+    return tsp.Attribute(type=oid, values=asn1.SetOf(encoded))
 
 
 def _digest_identifier(algorithm):
@@ -153,23 +153,62 @@ class TestTSPVerifier(unittest.TestCase):
         token = asn1.encode_der(self._token())
         for verifier in (self.verifier, TSPVerifier(ca_path=str(self.ca_file.parent))):
             result = verifier.verify(token, message=b"abc")
-            self.assertEqual(result.tst_info["serial_number"], 1)
-            self.assertEqual(result.tst_info["message_imprint"]["hash_algorithm"]["algorithm"], "sha256")
-            attrs = {attr["type"]: attr["values"] for attr in result.signed_attrs}
-            self.assertEqual(attrs["content_type"], ["tst_info"])
-            cert_id = attrs["signing_certificate_v2"][0]["certs"][0]
-            self.assertEqual(cert_id["hash_algorithm"]["algorithm"], "sha256")
+            self.assertIsInstance(result.tst_info, tsp.TSTInfo)
+            self.assertEqual(result.tst_info.serial_number, 1)
+            self.assertEqual(result.tst_info.message_imprint.hash_algorithm.algorithm, DigestAlgorithm.SHA256.oid)
+            attrs = {attr.type: attr.single_value() for attr in result.signed_attrs.as_list()}
+            self.assertEqual(attrs[tsp.CONTENT_TYPE].parse(x509.ObjectIdentifier), tsp.TST_INFO)
+            cert_id = attrs[tsp.SIGNING_CERTIFICATE_V2].parse(tsp.SigningCertificateV2).certs[0]
+            self.assertIsNone(cert_id.hash_algorithm)
+            self.assertEqual(cert_id.hash_algorithm_oid, DigestAlgorithm.SHA256.oid)
 
     def test_signed_attribute_values(self):
         now = datetime.now(timezone.utc).replace(microsecond=0)
         unknown = x509.ObjectIdentifier("1.2.3.4")
         for time_type in (asn1.UTCTime, asn1.GeneralizedTime):
-            extra = [_attribute(tsp.SIGNING_TIME, time_type(now)), _attribute(unknown, b"abc")]
+            extra = [_attribute(tsp.SIGNING_TIME, time_type(now)), _attribute(unknown, b"abc", b"def")]
             token = self._token(extra_attrs=extra)
             result = self.verifier.verify(asn1.encode_der(token))
-            attrs = {attr["type"]: attr["values"] for attr in result.signed_attrs}
-            self.assertEqual(attrs["signing_time"], [now])
-            self.assertEqual(attrs[unknown.dotted_string], [asn1.encode_der(b"abc")])
+            attrs = {attr.type: attr for attr in result.signed_attrs.as_list()}
+            times = asn1.decode_der(tsp.SigningTimeAttribute, asn1.encode_der(attrs[tsp.SIGNING_TIME]))
+            self.assertEqual(times.values.as_list(), [time_type(now)])
+            self.assertEqual([value.parse(bytes) for value in attrs[unknown].values.as_list()], [b"abc", b"def"])
+
+    def test_invalid_signing_time(self):
+        now = asn1.UTCTime(datetime.now(timezone.utc).replace(microsecond=0))
+        for values in ((), (now, now), (b"invalid",)):
+            token = self._token(extra_attrs=[_attribute(tsp.SIGNING_TIME, *values)])
+            with self.subTest(values=values), self.assertRaisesRegex(InvalidTimeStampToken, "Invalid signed attribute"):
+                self.verifier.verify(asn1.encode_der(token))
+
+    def test_duplicate_signed_attribute(self):
+        token = self._token(extra_attrs=[_attribute(tsp.CONTENT_TYPE, tsp.TST_INFO)])
+        with self.assertRaises(InvalidTimeStampToken):
+            self.verifier.verify(asn1.encode_der(token))
+
+    def test_content_type_requires_single_value(self):
+        token = self._token()
+        attrs = token.content.signer_infos.as_list()[0].signed_attrs.as_list()
+        content_type = next(attr for attr in attrs if attr.type == tsp.CONTENT_TYPE)
+        value = content_type.single_value()
+        for count in (0, 2):
+            content_type.values = asn1.SetOf([value] * count)
+            with self.subTest(count=count), self.assertRaisesRegex(InvalidTimeStampToken, "Invalid signed attribute"):
+                self.verifier.verify(asn1.encode_der(token))
+
+    def test_signer_count(self):
+        # Relax the size constraint only when encoding malformed inputs.
+        @asn1.sequence
+        class UnrestrictedSignedData(tsp.SignedData):
+            signer_infos: asn1.SetOf[tsp.SignerInfo]
+
+        signed = asn1.decode_der(UnrestrictedSignedData, asn1.encode_der(self._token().content))
+        signer = signed.signer_infos.as_list()[0]
+        for count in (0, 2):
+            signed.signer_infos = asn1.SetOf([signer] * count)
+            data = asn1.encode_der(signed)
+            with self.subTest(count=count), self.assertRaises(ValueError):
+                asn1.decode_der(tsp.SignedData, data)
 
     def test_invalid_timestamp_encoding(self):
         token = asn1.encode_der(self._token())
@@ -205,10 +244,17 @@ class TestTSPVerifier(unittest.TestCase):
 
     def test_signing_certificate_hash(self):
         legacy = asn1.encode_der(self._token(legacy_cert_id=True))
-        for token in (legacy, asn1.encode_der(self._token(cert_hash=hashes.SHA1()))):
+        v2 = asn1.encode_der(self._token(cert_hash=hashes.SHA1()))
+        for token, oid, cert_type in (
+            (legacy, tsp.SIGNING_CERTIFICATE, tsp.SigningCertificate),
+            (v2, tsp.SIGNING_CERTIFICATE_V2, tsp.SigningCertificateV2),
+        ):
             with self.assertRaises(InvalidTimeStampToken):
                 self.verifier.verify(token, message=b"abc")
-            self.verifier.verify(token, message=b"abc", expect_config=_SHA1_DIGEST_CONFIG)
+            result = self.verifier.verify(token, message=b"abc", expect_config=_SHA1_DIGEST_CONFIG)
+            cert_attr = next(attr for attr in result.signed_attrs.as_list() if attr.type == oid)
+            cert_id = cert_attr.single_value().parse(cert_type).certs[0]
+            self.assertEqual(cert_id.hash_algorithm_oid, DigestAlgorithm.SHA1.oid)
         self.verifier.require_ess_cert_id_v2 = True
         with self.assertRaises(InvalidTimeStampToken):
             self.verifier.verify(legacy, message=b"abc", expect_config=_SHA1_DIGEST_CONFIG)
