@@ -27,7 +27,7 @@ class TSPSigner:
     def __init__(self) -> None:
         self._verifier = TSPVerifier()
 
-    def _verify_timestamp(self, verify_result: VerifyResult):
+    def _check_clock_drift(self, verify_result: VerifyResult):
         now = datetime.now(tz=timezone.utc)
         if verify_result.tst_info["gen_time"] < now - self.max_clock_drift:
             raise TSPClientSigningError("Timestamp returned by server is too far in the past")
@@ -78,5 +78,5 @@ class TSPSigner:
             )
         tst = tsp_response["time_stamp_token"].dump()
         verify_result = self._verifier.verify(tst, nonce=nonce, message_digest=message_digest)
-        self._verify_timestamp(verify_result)
+        self._check_clock_drift(verify_result)
         return tst

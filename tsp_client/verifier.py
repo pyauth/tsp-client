@@ -82,7 +82,8 @@ class SignatureConfiguration:
     )
     digest_algorithms: frozenset[DigestAlgorithm] = _DEFAULT_DIGEST_ALGORITHMS
 
-    def _digest_algorithm(self, name: str) -> DigestAlgorithm:
+    def _check_digest_algorithm(self, name: str) -> DigestAlgorithm:
+        """Return the allowed digest algorithm or raise InvalidTimeStampToken."""
         try:
             algorithm = DigestAlgorithm(name)
         except ValueError as exc:
@@ -123,7 +124,7 @@ class TSPVerifier:
     def _verify_imprint(
         self, message_imprint, *, expect_message, expect_message_digest, config: SignatureConfiguration
     ):
-        hash_alg = config._digest_algorithm(message_imprint["hash_algorithm"]["algorithm"])
+        hash_alg = config._check_digest_algorithm(message_imprint["hash_algorithm"]["algorithm"])
         digest = message_imprint["hashed_message"]
         if len(digest) != _HASH_ALGORITHMS[hash_alg].digest_size:
             raise InvalidTimeStampToken(f"Invalid message imprint length for {hash_alg.name}")
@@ -132,7 +133,7 @@ class TSPVerifier:
         if expect_message_digest is not None and digest != expect_message_digest:
             raise DigestMismatchError(f"Expected message digest {expect_message_digest}, but got {digest}")
 
-    def _get_signing_cert_id(self, signer_info) -> ESSCertID | ESSCertIDv2:
+    def _select_signing_cert_id(self, signer_info) -> ESSCertID | ESSCertIDv2:
         legacy_id = None
         for signed_attr in signer_info["signed_attrs"]:
             for value in signed_attr["values"]:
@@ -144,7 +145,7 @@ class TSPVerifier:
             return legacy_id
         raise InvalidTimeStampToken("Unable to extract signing certificate ID")
 
-    def _get_ca_store(self) -> Store:
+    def _load_ca_store(self) -> Store:
         roots = []
         ca_pem_file = self.ca_pem_file
         if ca_pem_file is None and self.ca_path is None:
@@ -163,10 +164,12 @@ class TSPVerifier:
             raise InvalidInput("No trusted CA certificates found")
         return Store(roots)
 
-    def _extract_signing_cert(self, signer_info, *, certificates, config: SignatureConfiguration) -> x509.Certificate:
-        cert_id = self._get_signing_cert_id(signer_info)
-        name = cert_id["hash_algorithm"]["algorithm"].native if isinstance(cert_id, ESSCertIDv2) else "sha1"
-        algorithm = _HASH_ALGORITHMS[config._digest_algorithm(name)]
+    def _verify_signing_certificate(
+        self, signer_info, *, certificates, config: SignatureConfiguration
+    ) -> x509.Certificate:
+        cert_id = self._select_signing_cert_id(signer_info)
+        digest_name = cert_id["hash_algorithm"]["algorithm"].native if isinstance(cert_id, ESSCertIDv2) else "sha1"
+        algorithm = _HASH_ALGORITHMS[config._check_digest_algorithm(digest_name)]
         tsa_cert = None
         intermediates = []
         for choice in certificates:
@@ -186,7 +189,7 @@ class TSPVerifier:
         # The default client verifier expects TLS client authentication, including on issuing CAs.
         builder = (
             PolicyBuilder()
-            .store(self._get_ca_store())
+            .store(self._load_ca_store())
             .extension_policies(
                 ee_policy=ExtensionPolicy.permit_all().require_present(
                     x509.ExtendedKeyUsage, Criticality.AGNOSTIC, _validate_tsa_usage
@@ -224,20 +227,20 @@ class TSPVerifier:
         signed_attrs = CMSAttributes(signer_info["signed_attrs"])
         data = signed_attrs.dump()
         signature = signer_info["signature"].native
-        digest = digest_algorithm.value
+        digest_name = digest_algorithm.value
         algorithm = _HASH_ALGORITHMS[digest_algorithm]
         method = signer_info["signature_algorithm"]["algorithm"].native
         try:
             key = signing_cert.public_key()
             # Generic CMS signature identifiers use the digest specified separately in SignerInfo.
-            if method in ("rsassa_pkcs1v15", f"{digest}_rsa") and isinstance(key, rsa.RSAPublicKey):
-                config._check_signature_method(SignatureMethod(f"{digest}_rsa"))
+            if method in ("rsassa_pkcs1v15", f"{digest_name}_rsa") and isinstance(key, rsa.RSAPublicKey):
+                config._check_signature_method(SignatureMethod(f"{digest_name}_rsa"))
                 key.verify(signature, data, padding.PKCS1v15(), algorithm)
-            elif method in ("ecdsa", f"{digest}_ecdsa") and isinstance(key, ec.EllipticCurvePublicKey):
-                config._check_signature_method(SignatureMethod(f"{digest}_ecdsa"))
+            elif method in ("ecdsa", f"{digest_name}_ecdsa") and isinstance(key, ec.EllipticCurvePublicKey):
+                config._check_signature_method(SignatureMethod(f"{digest_name}_ecdsa"))
                 key.verify(signature, data, ec.ECDSA(algorithm))
-            elif method in ("dsa", f"{digest}_dsa") and isinstance(key, dsa.DSAPublicKey):
-                config._check_signature_method(SignatureMethod(f"{digest}_dsa"))
+            elif method in ("dsa", f"{digest_name}_dsa") and isinstance(key, dsa.DSAPublicKey):
+                config._check_signature_method(SignatureMethod(f"{digest_name}_dsa"))
                 key.verify(signature, data, algorithm)
             else:
                 raise InvalidTimeStampToken(f"Unsupported or mismatched signature algorithm: {method}")
@@ -273,10 +276,10 @@ class TSPVerifier:
         if len(tst["content"]["signer_infos"]) != 1:
             raise InvalidTimeStampToken("Expected to find exactly one SignerInfo structure")
         signer_info = tst["content"]["signer_infos"][0]
-        for declared in tst["content"]["digest_algorithms"]:
-            expect_config._digest_algorithm(declared["algorithm"].native)
-        digest_algorithm = expect_config._digest_algorithm(signer_info["digest_algorithm"]["algorithm"].native)
-        signing_cert = self._extract_signing_cert(
+        for digest_algorithm_id in tst["content"]["digest_algorithms"]:
+            expect_config._check_digest_algorithm(digest_algorithm_id["algorithm"].native)
+        digest_algorithm = expect_config._check_digest_algorithm(signer_info["digest_algorithm"]["algorithm"].native)
+        signing_cert = self._verify_signing_certificate(
             signer_info, certificates=tst["content"]["certificates"], config=expect_config
         )
         self._verify_signed_digest(tst_content=tst_content, signer_info=signer_info, digest_algorithm=digest_algorithm)
