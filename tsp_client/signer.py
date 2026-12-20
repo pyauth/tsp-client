@@ -9,7 +9,7 @@ from cryptography.hazmat import asn1
 
 from . import asn1 as tsp
 from .algorithms import _DEFAULT_DIGEST_ALGORITHMS, DigestAlgorithm
-from .exceptions import InvalidInput, InvalidTimeStampToken, TSPClientSigningError
+from .exceptions import InvalidInput, InvalidTimeStampToken, TSPClientNetworkError, TSPClientSigningError
 from .verifier import TSPVerifier, VerifyResult
 
 
@@ -20,6 +20,10 @@ class SigningSettings:
     The default HTTP client uses ``connect_timeout`` and ``read_timeout`` in seconds.
     The read timeout limits inactivity between reads. Redirects and compressed responses
     are rejected. ``max_response_size`` limits the timestamp response in bytes.
+
+    Both signing methods raise ``TSPClientNetworkError`` for Requests exceptions,
+    ``ConnectionError`` and ``TimeoutError``, including those raised by a custom
+    request callback. Other callback exceptions propagate unchanged.
     """
 
     tsp_server: str = "http://timestamp.digicert.com"
@@ -132,7 +136,15 @@ class TSPSigner:
             cert_req=True,
             nonce=nonce,
         )
-        response_data = self._request_timestamp(tsp_request, signing_settings)
+        try:
+            response_data = self._request_timestamp(tsp_request, signing_settings)
+        except (requests.RequestException, ConnectionError, TimeoutError) as exc:
+            # Request exceptions can include URLs with credentials.
+            detail = type(exc).__name__
+            if isinstance(exc, requests.HTTPError) and exc.response is not None:
+                detail = f"HTTP {exc.response.status_code}"
+            raise TSPClientNetworkError(f"Timestamp request failed ({detail})") from exc
+
         try:
             response = asn1.decode_der(tsp.TimeStampResp, response_data)
         except ValueError as exc:
