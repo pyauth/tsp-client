@@ -1,3 +1,10 @@
+Changes for v1.0.0 (2026-12-20)
+===============================
+
+-  Replace pyOpenSSL with cryptography for timestamp verification
+
+-  Update packaging, CI and PyPI releases for Python 3.10–3.15
+
 Changes for v0.2.1 (2024-12-01)
 ===============================
 
