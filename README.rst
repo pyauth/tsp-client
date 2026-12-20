@@ -42,6 +42,10 @@ Synopsis
 
 Specifying a custom TSA
 ~~~~~~~~~~~~~~~~~~~~~~~
+To provide a timestamped signature with non-repudiation verifiable via a chain of trust, TSP requires the use of a TSA
+(time-stamp authority) server when generating timestamp tokens. TSA servers can be thought of as digital notaries.
+Verification of tokens can be done offline using your system's certificate authority (CA) trust store.
+
 The default time-stamp authority (TSA) is `DigiCert
 <https://knowledge.digicert.com/general-information/rfc3161-compliant-time-stamp-authority-server>`_.
 To sign with GlobalSign, SSL.com or Certum, set ``SigningSettings.tsp_server`` to the provider's RFC 3161
