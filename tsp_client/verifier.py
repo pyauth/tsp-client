@@ -59,7 +59,7 @@ _HASH_ALGORITHMS: dict[DigestAlgorithm, hashes.HashAlgorithm] = {
 
 @dataclass(frozen=True)
 class SignatureConfiguration:
-    """Algorithms accepted for one call to TSPVerifier.verify.
+    """Algorithms accepted by TSPVerifier.verify.
 
     The digest set applies to the message imprint, signed content and signing certificate ID.
     A SHA-1 signature requires both its signature method and the SHA-1 digest to be enabled.
