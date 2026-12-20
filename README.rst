@@ -63,7 +63,7 @@ By default, ``TSPVerifier`` verifies tokens offline using Mozilla's root certifi
 
 The default time-stamp authority (TSA) is `DigiCert
 <https://knowledge.digicert.com/general-information/rfc3161-compliant-time-stamp-authority-server>`_.
-To sign with GlobalSign, SSL.com or Certum, set ``SigningSettings.tsp_server`` to the provider's RFC 3161
+To sign with a different TSA, set ``SigningSettings.tsp_server`` to the provider's RFC 3161
 endpoint.
 
 .. code-block:: python
