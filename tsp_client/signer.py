@@ -119,6 +119,8 @@ class TSPSigner:
         signing_settings: SigningSettings = _DEFAULT_SIGNING_SETTINGS,
     ) -> tuple[bytes, VerifyResult]:
         """Return the DER timestamp token and its verification result from the same request."""
+        if message is None and message_digest is None:
+            raise InvalidInput("Expected at least one of message or message_digest to be set")
         if message is not None and message_digest is not None:
             raise InvalidInput("Expected only one of message and message_digest to be set")
         digest_algorithm = signing_settings.digest_algorithm
@@ -130,9 +132,7 @@ class TSPSigner:
         if message is not None:
             hasher.update(message)
             message_digest = hasher.digest()
-        elif message_digest is None:
-            raise InvalidInput("Expected at least one of message or message_digest to be set")
-        elif len(message_digest) != hasher.digest_size:
+        elif len(message_digest) != hasher.digest_size:  # type: ignore[arg-type]
             raise InvalidInput(f"Expected a {hasher.digest_size}-byte digest for {digest_algorithm.name}")
 
         try:
@@ -145,7 +145,7 @@ class TSPSigner:
             version=1,
             message_imprint=tsp.MessageImprint(
                 hash_algorithm=tsp.AlgorithmIdentifier(algorithm=digest_algorithm.oid),
-                hashed_message=message_digest,
+                hashed_message=message_digest,  # type: ignore[arg-type]
             ),
             req_policy=policy,
             cert_req=True,
