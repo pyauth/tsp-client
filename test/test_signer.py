@@ -1,15 +1,33 @@
 import hashlib
 import unittest
 from dataclasses import replace
-from unittest.mock import Mock
+from io import BytesIO
+from unittest.mock import Mock, patch
 
+import requests
 from cryptography import x509
 from cryptography.hazmat import asn1
+from requests.adapters import HTTPAdapter
 
-from tsp_client import DigestAlgorithm, InvalidInput, InvalidTimeStampToken, NonceMismatchError, TSPSigner, VerifyResult
+from tsp_client import (
+    DigestAlgorithm,
+    InvalidInput,
+    InvalidTimeStampToken,
+    NonceMismatchError,
+    SigningSettings,
+    TSPSigner,
+    VerifyResult,
+)
 from tsp_client import asn1 as tsp
 from tsp_client.exceptions import TSPClientSigningError
 from tsp_client.testing import MockTSA
+
+
+def _http_response(body, status=200):
+    response = requests.Response()
+    response.status_code = status
+    response.raw = BytesIO(body)
+    return response
 
 
 class TestTSPSigner(unittest.TestCase):
@@ -42,11 +60,70 @@ class TestTSPSigner(unittest.TestCase):
 
     def test_invalid_settings_before_request(self):
         post = Mock()
-        for options in ({"policy": "bad-oid"}, {"digest_algorithm": DigestAlgorithm.SHA1}):
+        for options in (
+            {"policy": "bad-oid"},
+            {"digest_algorithm": DigestAlgorithm.SHA1},
+            {"connect_timeout": 0},
+            {"connect_timeout": True},
+            {"connect_timeout": float("inf")},
+            {"read_timeout": -1},
+            {"read_timeout": float("nan")},
+            {"max_response_size": 0},
+            {"max_response_size": True},
+        ):
             with self.subTest(options=options), self.assertRaises(InvalidInput):
                 settings = replace(self.tsa.signing_settings, transport=post, **options)
                 self.signer.sign_with_result(b"abc", signing_settings=settings)
         post.assert_not_called()
+
+    @patch.object(HTTPAdapter, "send")
+    def test_http_request(self, send):
+        def respond(request, **kwargs):
+            self.assertTrue(kwargs["stream"])
+            self.assertEqual(kwargs["timeout"], (1.5, 2.5))
+            self.assertEqual(request.headers["Accept-Encoding"], "identity")
+            reply = self.tsa.post(request.url, headers=request.headers, data=request.body)
+            return _http_response(reply.content)
+
+        send.side_effect = respond
+        settings = SigningSettings(connect_timeout=1.5, read_timeout=2.5, verifier=self.tsa.verifier)
+        token = self.signer.sign(b"abc", signing_settings=settings)
+        self.tsa.verifier.verify(token, message=b"abc")
+
+    @patch.object(HTTPAdapter, "send")
+    def test_http_response_size(self, send):
+        status = tsp.PKIStatusInfo(status=2, status_string=["Request rejected"])
+        body = asn1.encode_der(tsp.TimeStampResp(status=status))
+        settings = SigningSettings(max_response_size=len(body))
+        send.return_value = _http_response(body)
+        with self.assertRaisesRegex(TSPClientSigningError, "Request rejected"):
+            self.signer.sign(b"abc", signing_settings=settings)
+
+        response = send.return_value = _http_response(b"")
+        response.raw.read = Mock(side_effect=[body, b"!", AssertionError("Read past limit")])
+        with self.assertRaisesRegex(TSPClientSigningError, "exceeds"):
+            self.signer.sign(b"abc", signing_settings=settings)
+        self.assertTrue(response.raw.closed)
+
+    def test_http_rejections_close_without_reading(self):
+        for status, headers, error in (
+            (302, {"Location": "https://tsa.invalid/"}, TSPClientSigningError),
+            (200, {"Content-Encoding": "gzip"}, TSPClientSigningError),
+            (503, {}, requests.HTTPError),
+        ):
+            response = _http_response(b"", status)
+            response.headers.update(headers)
+            response.raw.read = Mock(side_effect=AssertionError("Unexpected body read"))
+            with self.subTest(status=status), patch.object(HTTPAdapter, "send", return_value=response) as send:
+                with self.assertRaises(error):
+                    self.signer.sign(b"abc")
+                send.assert_called_once()
+                self.assertTrue(response.raw.closed)
+
+    def test_custom_response_size(self):
+        settings = replace(self.tsa.signing_settings, max_response_size=1)
+        with self.assertRaisesRegex(TSPClientSigningError, "exceeds"):
+            self.signer.sign(b"abc", signing_settings=settings)
 
     def test_policy_mismatch(self):
         def respond(url, *, headers, data):

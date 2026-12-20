@@ -15,18 +15,73 @@ from .verifier import TSPVerifier, VerifyResult
 
 @dataclass(frozen=True)
 class SigningSettings:
-    """Request a specific TSA policy by dotted OID and optionally supply a verifier for private CA trust."""
+    """Request a specific TSA policy by dotted OID and optionally supply a verifier for private CA trust.
+
+    The default HTTP client uses ``connect_timeout`` and ``read_timeout`` in seconds.
+    The read timeout limits inactivity between reads. Redirects and compressed responses
+    are rejected. ``max_response_size`` limits the timestamp response in bytes.
+
+    A custom ``transport`` callback handles its own timeouts and buffering. Its returned
+    content is subject to the same size limit before decoding.
+    """
 
     tsp_server: str = "http://timestamp.digicert.com"
     digest_algorithm: DigestAlgorithm = DigestAlgorithm.SHA512
     transport: Callable = requests.post
     policy: Optional[str] = None
     verifier: TSPVerifier | None = None
+    connect_timeout: float = 5.0
+    read_timeout: float = 30.0
+    max_response_size: int = 1024 * 1024
+
+    def __post_init__(self) -> None:
+        for timeout in (self.connect_timeout, self.read_timeout):
+            if type(timeout) not in (int, float) or not 0 < timeout < float("inf"):
+                raise InvalidInput("Connection and read timeouts must be positive and finite")
+        if type(self.max_response_size) is not int or self.max_response_size <= 0:
+            raise InvalidInput("max_response_size must be a positive number of bytes")
+
+
+def _reject_redirect(response: requests.Response, **kwargs) -> None:
+    # Requests reads redirect bodies to prepare the next request even with allow_redirects=False.
+    if response.is_redirect:
+        response.close()
+        raise TSPClientSigningError("Timestamp server returned a redirect")
 
 
 class TSPSigner:
     headers = {"Content-Type": "application/timestamp-query", "Accept": "application/timestamp-reply"}
     max_clock_drift = timedelta(minutes=1)
+
+    def _request_timestamp(self, request: tsp.TimeStampReq, settings: SigningSettings) -> bytes:
+        data = asn1.encode_der(request)
+        limit = settings.max_response_size
+        if settings.transport is not SigningSettings.transport:
+            response = settings.transport(settings.tsp_server, headers=self.headers, data=data)
+            response.raise_for_status()
+            content = response.content
+            if len(content) > limit:
+                raise TSPClientSigningError(f"Timestamp response exceeds {limit} bytes")
+            return content
+
+        with requests.post(
+            settings.tsp_server,
+            headers={**self.headers, "Accept-Encoding": "identity"},
+            data=data,
+            timeout=(settings.connect_timeout, settings.read_timeout),
+            stream=True,
+            allow_redirects=False,
+            hooks={"response": _reject_redirect},
+        ) as response:
+            response.raise_for_status()
+            if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+                raise TSPClientSigningError("Expected an uncompressed timestamp response")
+            body = bytearray()
+            for chunk in response.iter_content(chunk_size=min(8192, limit + 1)):
+                if len(body) + len(chunk) > limit:
+                    raise TSPClientSigningError(f"Timestamp response exceeds {limit} bytes")
+                body.extend(chunk)
+            return bytes(body)
 
     def _check_clock_drift(self, verify_result: VerifyResult):
         now = datetime.now(tz=timezone.utc)
@@ -79,12 +134,9 @@ class TSPSigner:
             cert_req=True,
             nonce=nonce,
         )
-        res = signing_settings.transport(
-            signing_settings.tsp_server, headers=self.headers, data=asn1.encode_der(tsp_request)
-        )
-        res.raise_for_status()
+        response_data = self._request_timestamp(tsp_request, signing_settings)
         try:
-            response = asn1.decode_der(tsp.TimeStampResp, res.content)
+            response = asn1.decode_der(tsp.TimeStampResp, response_data)
         except ValueError as exc:
             raise TSPClientSigningError("Invalid timestamp response") from exc
         status = response.status
