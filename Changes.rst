@@ -1,3 +1,14 @@
+Changes for v1.3.0 (2026-12-20)
+===============================
+
+-  Wrap timestamp request failures and export the exception hierarchy
+   (#25)
+
+-  Expose the verified signer, certificate chain and signature method
+   (#24)
+
+-  Use Sigstore over HTTPS as the default TSA (#23)
+
 Changes for v1.2.0 (2026-12-20)
 ===============================
 
