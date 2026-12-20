@@ -2,9 +2,12 @@
 
 import hashlib
 import unittest
+from unittest.mock import Mock
 
 from tsp_client import (
+    DigestAlgorithm,
     DigestMismatchError,
+    InvalidInput,
     InvalidTimeStampToken,
     NonceMismatchError,
     SigningSettings,
@@ -16,15 +19,23 @@ from tsp_client import (
 class TestTSPClient(unittest.TestCase):
     tsp_servers = [
         "http://timestamp.digicert.com",
-        "http://timestamp.identrust.com",
-        "http://timestamp.entrust.net/TSS/RFC3161sha2TS",
         "http://rfc3161timestamp.globalsign.com/advanced",  # throttling or high RTT
-        "https://timestamp.sectigo.com",  # applies throttling
     ]
 
     def setUp(self):
         self.signer = TSPSigner()
         self.verifier = TSPVerifier()
+
+    def test_signer_rejects_sha1_before_request(self):
+        post = Mock()
+        settings = SigningSettings(digest_algorithm=DigestAlgorithm.SHA1, transport=post)
+        digest = hashlib.sha1(b"abc").digest()
+        for inputs in ({"message": b"abc"}, {"message_digest": digest}):
+            with self.subTest(inputs=inputs), self.assertRaisesRegex(InvalidInput, "SHA1"):
+                self.signer.sign(**inputs, signing_settings=settings)
+        with self.assertRaises(InvalidInput):
+            self.signer.sign(message_digest=digest, signing_settings=SigningSettings(transport=post))
+        post.assert_not_called()
 
     def check_results(self, verified, signed, message, digest):
         self.assertTrue(verified.tst_info)

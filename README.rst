@@ -51,18 +51,36 @@ By default, tsp-client uses the `DigiCert TSA server
 .. code-block:: python
 
     from tsp_client import TSPSigner, TSPVerifier, SigningSettings
-    signing_settings = SigningSettings(tsp_server="http://timestamp.identrust.com")
+    signing_settings = SigningSettings(tsp_server="http://rfc3161timestamp.globalsign.com/advanced")
     signer = TSPSigner()
     signed = signer.sign(message, signing_settings=signing_settings)
 
-There is currently no credible public TSA that offers HTTPS transport security and does not apply throttling. DigiCert
-provides a relatively high throughput public TSA endpoint, but your message digests and tokens will be transmitted
-unencrypted over the network. As an alternative, Sectigo offers an HTTPS TSA (``https://timestamp.sectigo.com``) but
-applies throttling so is only suitable for low throughput applications.
+Both HTTP endpoints above transmit digests and tokens unencrypted. Choose a TSA that provides a SHA-2 or SHA-3
+signing certificate identifier. The signer rejects responses that rely on a legacy SHA-1 certificate identifier.
 
 The European Union maintains a list of trusted TSAs as part of the `eIDAS dashboard
 <https://esignature.ec.europa.eu/efda/tl-browser/>`_, however this list only serves as a root of trust and does not link
 directly to the TSA endpoints of listed providers.
+
+Verifying legacy timestamps
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Signing never permits SHA-1. Verification excludes SHA-1 by default. To verify an old token, pass the algorithms
+you expect for that call. For example, a token with a SHA-256 message imprint, an RSA-SHA256 signature and a
+legacy SHA-1 signing certificate identifier can be verified with the following settings.
+
+.. code-block:: python
+
+    from tsp_client import DigestAlgorithm, SignatureConfiguration, SignatureMethod, TSPVerifier
+
+    config = SignatureConfiguration(
+        signature_methods=frozenset({SignatureMethod.RSA_SHA256}),
+        digest_algorithms=frozenset({DigestAlgorithm.SHA256, DigestAlgorithm.SHA1}),
+    )
+    verified = TSPVerifier().verify(legacy_token, message=message, expect_config=config)
+
+Each set replaces its default. The digest set covers the message imprint, the signed content and the signing
+certificate identifier. A SHA-1 signature also requires its signature method, such as ``SignatureMethod.RSA_SHA1``,
+in ``signature_methods``.
 
 Authors
 -------
