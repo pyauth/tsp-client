@@ -14,6 +14,7 @@ from tsp_client import (
     InvalidInput,
     InvalidTimeStampToken,
     NonceMismatchError,
+    SignatureMethod,
     SigningSettings,
     TSPSigner,
     VerifyResult,
@@ -42,8 +43,11 @@ class TestTSPSigner(unittest.TestCase):
         self.assertIsInstance(result, VerifyResult)
         self.assertEqual(result.policy, settings.policy)
         self.assertEqual(result.digest_algorithm, DigestAlgorithm.SHA384)
+        self.assertEqual(result.signature_method, SignatureMethod.ECDSA_SHA256)
         self.assertEqual(result.gen_time, result.tst_info.gen_time.as_datetime())
         verified = self.tsa.verifier.verify(token, message=b"abc")
+        self.assertEqual(result.certificate_chain, verified.certificate_chain)
+        self.assertEqual(result.signing_certificate, verified.signing_certificate)
         self.assertEqual(asn1.encode_der(result.tst_info), asn1.encode_der(verified.tst_info))
 
     def test_sign_precomputed_digest(self):
