@@ -64,7 +64,7 @@ directly to the TSA endpoints of listed providers.
 
 Verifying legacy timestamps
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
-SHA-1 is not secure for use in digital signatures. tsp-client rejects SHA-1 based signatures and TSP intermediate certificates when signing.
+SHA-1 is not secure for use in digital signatures. tsp-client rejects SHA-1 based signatures and TSP certificates when signing.
 Verification excludes SHA-1 by default. To verify an old token, pass the algorithms
 you expect for that call. For example, a token with a SHA-256 message imprint, an RSA-SHA256 signature and a
 legacy SHA-1 signing certificate identifier can be verified with the following settings.
