@@ -27,32 +27,57 @@ determine whether or not the policy under which the token was issued
 is acceptable for the application.
 """
 
-import logging
 from dataclasses import dataclass
-from typing import Optional, Union
+from pathlib import Path
+from typing import Optional
 
 import certifi
-from asn1crypto.cms import CMSAttribute, ContentInfo
-from asn1crypto.core import Sequence, SetOf
+from asn1crypto.cms import CMSAttributes, ContentInfo
+from asn1crypto.core import Sequence
 from asn1crypto.tsp import ESSCertID, ESSCertIDv2, SigningCertificate, SigningCertificateV2
-from asn1crypto.x509 import Certificate
-from OpenSSL.crypto import FILETYPE_ASN1, X509Store, X509StoreContext, load_certificate
-from OpenSSL.crypto import verify as openssl_verify
+from cryptography import x509
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import dsa, ec, padding, rsa
+from cryptography.x509.verification import Criticality, ExtensionPolicy, PolicyBuilder, Store, VerificationError
 
 from .algorithms import DigestAlgorithm
 from .exceptions import DigestMismatchError, InvalidInput, InvalidTimeStampToken, NonceMismatchError
 
-logger = logging.getLogger(__name__)
+_HASH_ALGORITHMS: dict[str, hashes.HashAlgorithm] = {
+    "sha224": hashes.SHA224(),
+    "sha256": hashes.SHA256(),
+    "sha384": hashes.SHA384(),
+    "sha512": hashes.SHA512(),
+    "sha3_224": hashes.SHA3_224(),
+    "sha3_256": hashes.SHA3_256(),
+    "sha3_384": hashes.SHA3_384(),
+    "sha3_512": hashes.SHA3_512(),
+}
+
+
+def _hash_algorithm(name: str) -> hashes.HashAlgorithm:
+    try:
+        return _HASH_ALGORITHMS[name]
+    except KeyError as exc:
+        raise InvalidTimeStampToken(f"Unsupported digest algorithm: {name}") from exc
+
+
+def _validate_tsa_usage(policy, cert, usage: x509.ExtendedKeyUsage) -> None:
+    if x509.ExtendedKeyUsageOID.TIME_STAMPING not in usage:
+        raise ValueError("Signing certificate is not a timestamping certificate")
+
+
+def _validate_ca_usage(policy, cert, usage: x509.ExtendedKeyUsage | None) -> None:
+    allowed = {x509.ExtendedKeyUsageOID.TIME_STAMPING, x509.ExtendedKeyUsageOID.ANY_EXTENDED_KEY_USAGE}
+    if usage is not None and allowed.isdisjoint(usage):
+        raise ValueError("Issuing CA does not permit timestamping")
 
 
 @dataclass(frozen=True)
 class VerifyResult:
     tst_info: Sequence
     signed_attrs: Sequence
-
-
-class CMSAttributes(SetOf):
-    _child_spec = CMSAttribute
 
 
 class TSPVerifier:
@@ -71,60 +96,77 @@ class TSPVerifier:
             if hash != expect_message_digest:
                 raise DigestMismatchError(f"Expected message digest {expect_message_digest}, but got {hash}")
 
-    def _get_signing_cert_id(self, signer_info) -> ESSCertIDv2:
+    def _get_signing_cert_id(self, signer_info) -> ESSCertID | ESSCertIDv2:
+        legacy_id = None
         for signed_attr in signer_info["signed_attrs"]:
-            for signed_attr_value in signed_attr["values"]:
-                if isinstance(signed_attr_value, SigningCertificateV2):
-                    for cert_id in signed_attr_value["certs"]:
-                        return cert_id
-            for signed_attr_value in signed_attr["values"]:
-                if isinstance(signed_attr_value, SigningCertificate):
-                    for cert_id in signed_attr_value["certs"]:
-                        return cert_id
+            for value in signed_attr["values"]:
+                if isinstance(value, SigningCertificateV2) and value["certs"]:
+                    return value["certs"][0]
+                if isinstance(value, SigningCertificate) and value["certs"]:
+                    legacy_id = value["certs"][0]
+        if legacy_id is not None and not self.require_ess_cert_id_v2:
+            return legacy_id
         raise InvalidTimeStampToken("Unable to extract signing certificate ID")
 
-    def _validate_tsa_cert(self, cert: Certificate):
-        if cert.extended_key_usage_value is None:
-            raise InvalidTimeStampToken("Invalid signing certificate")
-        for key_usage in cert.extended_key_usage_value:  # type: ignore
-            if key_usage.native == "time_stamping":
-                return
-        raise InvalidTimeStampToken("Signing certificate is not a timestamping certificate")
-
-    def _get_ca_store(self):
-        store = X509Store()
-        ca_pem_file, ca_path = self.ca_pem_file, self.ca_path
-        if ca_pem_file is None and ca_path is None:
+    def _get_ca_store(self) -> Store:
+        roots = []
+        ca_pem_file = self.ca_pem_file
+        if ca_pem_file is None and self.ca_path is None:
             ca_pem_file = certifi.where()
-        store.load_locations(cafile=ca_pem_file, capath=ca_path)  # type: ignore
-        return store
+        try:
+            if ca_pem_file is not None:
+                roots.extend(x509.load_pem_x509_certificates(Path(ca_pem_file).read_bytes()))
+            if self.ca_path is not None:
+                # OpenSSL CA directories index certificates by subject hash and collision number.
+                for path in Path(self.ca_path).glob("[0-9a-f]" * 8 + ".*"):
+                    if len(path.stem) == 8 and path.suffix[1:].isdecimal() and path.is_file():
+                        roots.append(x509.load_pem_x509_certificate(path.read_bytes()))
+        except (OSError, ValueError) as exc:
+            raise InvalidInput(f"Cannot load trusted CA certificates: {exc}") from exc
+        if not roots:
+            raise InvalidInput("No trusted CA certificates found")
+        return Store(roots)
 
-    def _cert_match(self, *, signing_cert_id: Union[ESSCertID, ESSCertIDv2], x509_cert) -> bool:
-        if isinstance(signing_cert_id, ESSCertIDv2) and x509_cert.sha256 == signing_cert_id["cert_hash"].native:
-            return True
-        if self.require_ess_cert_id_v2:
-            return False
-        if isinstance(signing_cert_id, ESSCertID) and x509_cert.sha1 == signing_cert_id["cert_hash"].native:
-            return True
-        return False
-
-    def _extract_signing_cert(self, signer_info, *, certificates):
-        signing_cert_id = self._get_signing_cert_id(signer_info)
-        tsa_cert, tsa_chain = None, []
-        for cert in certificates:
-            logger.debug("%s=>%s", cert.issuer.native["common_name"], cert.subject.native["common_name"])
-            if self._cert_match(signing_cert_id=signing_cert_id, x509_cert=cert):
-                self._validate_tsa_cert(cert)
-                tsa_cert = load_certificate(type=FILETYPE_ASN1, buffer=cert.dump())
+    def _extract_signing_cert(self, signer_info, *, certificates) -> x509.Certificate:
+        cert_id = self._get_signing_cert_id(signer_info)
+        algorithm = (
+            _hash_algorithm(cert_id["hash_algorithm"]["algorithm"].native)
+            if isinstance(cert_id, ESSCertIDv2)
+            else hashes.SHA1()
+        )
+        tsa_cert = None
+        intermediates = []
+        for choice in certificates:
+            if choice.name != "certificate":
+                continue
+            try:
+                cert = x509.load_der_x509_certificate(choice.chosen.dump())
+            except ValueError as exc:
+                raise InvalidTimeStampToken("Invalid certificate in timestamp token") from exc
+            if cert.fingerprint(algorithm) == cert_id["cert_hash"].native:
+                tsa_cert = cert
             else:
-                tsa_chain.append(load_certificate(type=FILETYPE_ASN1, buffer=cert.dump()))
+                intermediates.append(cert)
         if tsa_cert is None:
             raise InvalidTimeStampToken("Unable to locate signing certificate")
 
-        store = self._get_ca_store()
-        store_context = X509StoreContext(store=store, certificate=tsa_cert, chain=tsa_chain)
-        verified_chain = store_context.get_verified_chain()
-        return verified_chain[0]
+        # The default client verifier expects TLS client authentication, including on issuing CAs.
+        builder = (
+            PolicyBuilder()
+            .store(self._get_ca_store())
+            .extension_policies(
+                ee_policy=ExtensionPolicy.permit_all().require_present(
+                    x509.ExtendedKeyUsage, Criticality.AGNOSTIC, _validate_tsa_usage
+                ),
+                ca_policy=ExtensionPolicy.webpki_defaults_ca().may_be_present(
+                    x509.ExtendedKeyUsage, Criticality.AGNOSTIC, _validate_ca_usage
+                ),
+            )
+        )
+        try:
+            return builder.build_client_verifier().verify(tsa_cert, intermediates).chain[0]
+        except VerificationError as exc:
+            raise InvalidTimeStampToken(f"Invalid timestamp certificate chain: {exc}") from exc
 
     def _verify_signed_digest(self, *, tst_content, signer_info):
         for signed_attr in signer_info["signed_attrs"]:
@@ -133,16 +175,32 @@ class TSPVerifier:
                 break
         else:
             raise InvalidTimeStampToken("Expected to find message digest in signed attributes")
-        digest_algorithm = DigestAlgorithm(signer_info["digest_algorithm"]["algorithm"].native)
-        expect_tst_digest = digest_algorithm.implementation(bytes(tst_content)).digest()
+        hasher = hashes.Hash(_hash_algorithm(signer_info["digest_algorithm"]["algorithm"].native))
+        hasher.update(bytes(tst_content))
+        expect_tst_digest = hasher.finalize()
         if digest != expect_tst_digest:
-            raise DigestMismatchError(f"Expected timestamp content digest {expect_tst_digest}, but got {digest}")
+            raise DigestMismatchError(f"Expected timestamp content digest {expect_tst_digest!r}, but got {digest!r}")
 
-    def _verify_signature(self, *, signing_cert, signer_info):
+    def _verify_signature(self, *, signing_cert: x509.Certificate, signer_info):
+        # CMS signs the DER SET OF attributes without the SignerInfo field's implicit tag.
         signed_attrs = CMSAttributes(signer_info["signed_attrs"])
-        string_to_sign = signed_attrs.dump()
-        digest_algorithm = signer_info["digest_algorithm"]["algorithm"].native
-        openssl_verify(signing_cert, signer_info["signature"].native, string_to_sign, digest_algorithm)
+        data = signed_attrs.dump()
+        signature = signer_info["signature"].native
+        digest = signer_info["digest_algorithm"]["algorithm"].native
+        algorithm = _hash_algorithm(digest)
+        method = signer_info["signature_algorithm"]["algorithm"].native
+        try:
+            key = signing_cert.public_key()
+            if method in ("rsassa_pkcs1v15", f"{digest}_rsa") and isinstance(key, rsa.RSAPublicKey):
+                key.verify(signature, data, padding.PKCS1v15(), algorithm)
+            elif method in ("ecdsa", f"{digest}_ecdsa") and isinstance(key, ec.EllipticCurvePublicKey):
+                key.verify(signature, data, ec.ECDSA(algorithm))
+            elif method in ("dsa", f"{digest}_dsa") and isinstance(key, dsa.DSAPublicKey):
+                key.verify(signature, data, algorithm)
+            else:
+                raise InvalidTimeStampToken(f"Unsupported or mismatched signature algorithm: {method}")
+        except (InvalidSignature, UnsupportedAlgorithm) as exc:
+            raise InvalidTimeStampToken("Invalid timestamp signature") from exc
         return signed_attrs
 
     def verify(
@@ -170,8 +228,7 @@ class TSPVerifier:
         if len(tst["content"]["signer_infos"]) != 1:
             raise InvalidTimeStampToken("Expected to find exactly one SignerInfo structure")
         signer_info = tst["content"]["signer_infos"][0]
-        certificates = [cert.parse() for cert in tst["content"]["certificates"]]
-        signing_cert = self._extract_signing_cert(signer_info, certificates=certificates)
+        signing_cert = self._extract_signing_cert(signer_info, certificates=tst["content"]["certificates"])
         self._verify_signed_digest(tst_content=tst_content, signer_info=signer_info)
         signed_attrs = self._verify_signature(signing_cert=signing_cert, signer_info=signer_info)
         return VerifyResult(tst_info=tst_content.native, signed_attrs=signed_attrs.native)

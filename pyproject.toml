@@ -23,8 +23,8 @@ classifiers = [
 dependencies = [
     "asn1crypto >= 1.4.0",
     "certifi",
+    "cryptography >= 50",
     "requests >= 2.25.1",
-    "pyOpenSSL >= 21.0.0, < 24",
 ]
 
 [project.urls]
@@ -39,7 +39,6 @@ tests = [
     "coverage",
     "mypy",
     "ruff",
-    "types-pyOpenSSL < 24",
     "types-requests",
     "wheel",
 ]
