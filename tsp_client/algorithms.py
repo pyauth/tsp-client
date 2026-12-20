@@ -44,7 +44,7 @@ _DIGEST_OIDS = {
     DigestAlgorithm.SHA3_384: ObjectIdentifier("2.16.840.1.101.3.4.2.9"),
     DigestAlgorithm.SHA3_512: ObjectIdentifier("2.16.840.1.101.3.4.2.10"),
 }
-_DIGESTS_BY_OID = {oid: digest for digest, oid in _DIGEST_OIDS.items()}
+_DIGEST_ALGORITHMS_BY_OID = {oid: algorithm for algorithm, oid in _DIGEST_OIDS.items()}
 
 
 digest_algorithm_implementations: dict[DigestAlgorithm, Callable] = {
